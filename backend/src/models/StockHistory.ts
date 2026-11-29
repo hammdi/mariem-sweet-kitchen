@@ -44,6 +44,7 @@ export interface IStockHistory extends Document {
   sourceName?: string;
   purchasedAt?: Date;
   purchaseId?: Types.ObjectId; // lignes d'un meme achat (liste de courses : plusieurs ingredients)
+  invoiceNumber?: string; // numero de la facture recopiee (achat saisi depuis une facture)
   paymentMethod?: PurchasePaymentMethod;
   cashMovementId?: Types.ObjectId | null; // sortie de caisse, seulement si paye avec la caisse
   unblockedOrders: {
@@ -81,6 +82,7 @@ const stockHistorySchema = new Schema<IStockHistory>(
     sourceName: { type: String, default: '' },
     purchasedAt: { type: Date },
     purchaseId: { type: Schema.Types.ObjectId },
+    invoiceNumber: { type: String, trim: true, maxlength: 60 },
     paymentMethod: { type: String, enum: PURCHASE_PAYMENT_METHODS },
     cashMovementId: { type: Schema.Types.ObjectId, ref: 'CashMovement', default: null },
     unblockedOrders: [

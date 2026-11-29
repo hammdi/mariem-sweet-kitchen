@@ -195,7 +195,10 @@ export interface CashMovementRow {
     | 'other_income'
     | 'purchase'
     | 'expense'
-    | 'opening_balance';
+    | 'opening_balance'
+    | 'owner_deposit'
+    | 'owner_withdrawal'
+    | 'count_adjustment';
   direction: 'in' | 'out';
   amount: number;
   method: PaymentMethod;

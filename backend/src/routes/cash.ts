@@ -10,6 +10,8 @@ import { listReceivables, totalOutstanding } from '../services/salesService';
 import {
   cashSummary,
   correctMovement,
+  currentCashBalance,
+  recordCashCount,
   recordManualMovement,
   recordOrderPayment,
   recordOrderRefund,
@@ -57,7 +59,7 @@ router.get(
   })
 );
 
-// @desc    Entrée manuelle, fonds de caisse (une dépense en caisse passe par le module Dépenses)
+// @desc    Mouvement manuel : autre entrée, fonds de caisse, apport, retrait (une dépense passe par le module Dépenses)
 // @route   POST /api/cash
 router.post(
   '/',
@@ -77,6 +79,33 @@ router.post(
     const movement = await recordManualMovement({ ...req.body, actor: actorOf(req) });
     logger.info(`Caisse: ${movement.type} ${movement.amount} DT par ${req.user!.email}`);
     res.status(201).json({ success: true, data: { movement } });
+  })
+);
+
+// @desc    Solde actuel de la caisse (somme de tous les mouvements)
+// @route   GET /api/cash/balance
+router.get(
+  '/balance',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json({ success: true, data: { balance: await currentCashBalance() } });
+  })
+);
+
+// @desc    Compter la caisse : l'écart avec le solde théorique devient un mouvement motivé
+// @route   POST /api/cash/count   { countedAmount, note }
+router.post(
+  '/count',
+  idempotent(),
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await recordCashCount({
+      countedAmount: req.body.countedAmount,
+      note: req.body.note,
+      actor: actorOf(req),
+    });
+    if (result.movement) {
+      logger.info(`Caisse: ecart de comptage ${result.difference} DT par ${req.user!.email}`);
+    }
+    res.status(201).json({ success: true, data: result });
   })
 );
 

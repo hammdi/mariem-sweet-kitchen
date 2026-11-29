@@ -13,7 +13,10 @@ export type CashMovementType =
   | 'other_income' // autre entree
   | 'purchase' // achat d'ingredients (sortie)
   | 'expense' // depense payee avec la caisse (sortie, liee a une Expense)
-  | 'opening_balance'; // fonds de caisse de depart (entree)
+  | 'opening_balance' // fonds de caisse de depart (entree)
+  | 'owner_deposit' // apport : argent personnel mis dans la caisse (entree)
+  | 'owner_withdrawal' // retrait : argent sorti de la caisse pour soi ou pour la banque (sortie)
+  | 'count_adjustment'; // ecart constate en comptant la caisse (entree ou sortie)
 
 export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'check' | 'other';
 
@@ -42,6 +45,9 @@ export interface ICashMovement extends Document {
   reversedBy?: Types.ObjectId; // ce mouvement a ete annule par celui-la
   replacementOf?: Types.ObjectId; // valeur corrigee d'un mouvement annule
   correctionReason?: string;
+  // Comptage de la caisse : montant compté et solde théorique au moment du comptage
+  countedAmount?: number;
+  expectedAmount?: number;
   expenseId?: Types.ObjectId; // dépense payée avec la caisse
   idempotencyKey?: string; // evite les doubles enregistrements (double clic, statut repete)
   createdAt: Date;
@@ -59,6 +65,9 @@ const cashMovementSchema = new Schema<ICashMovement>(
         'purchase',
         'expense',
         'opening_balance',
+        'owner_deposit',
+        'owner_withdrawal',
+        'count_adjustment',
       ],
       required: true,
     },
@@ -102,6 +111,8 @@ const cashMovementSchema = new Schema<ICashMovement>(
     reversedBy: { type: Schema.Types.ObjectId, ref: 'CashMovement' },
     replacementOf: { type: Schema.Types.ObjectId, ref: 'CashMovement' },
     correctionReason: { type: String, trim: true, maxlength: 300 },
+    countedAmount: { type: Number },
+    expectedAmount: { type: Number },
     expenseId: { type: Schema.Types.ObjectId, ref: 'Expense' },
     idempotencyKey: { type: String },
   },

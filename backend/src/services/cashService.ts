@@ -34,7 +34,19 @@ const DIRECTION: Record<CashMovementType, 'in' | 'out'> = {
   purchase: 'out',
   expense: 'out',
   opening_balance: 'in',
+  owner_deposit: 'in',
+  owner_withdrawal: 'out',
+  count_adjustment: 'in', // le sens réel est donné par l'écart (recordCashCount)
 };
+
+/** Mouvements saisis à la main dans la Caisse (les autres naissent d'une commande, d'un achat ou d'une dépense). */
+export const MANUAL_CASH_TYPES = [
+  'other_income',
+  'opening_balance',
+  'owner_deposit',
+  'owner_withdrawal',
+] as const;
+export type ManualCashType = (typeof MANUAL_CASH_TYPES)[number];
 
 export interface Actor {
   userId?: string | Types.ObjectId;
@@ -190,11 +202,14 @@ export async function recordOrderRefund(
 }
 
 /**
- * Entrée manuelle (autre entrée, fonds de caisse).
- * Les dépenses passent par expenseService (elles peuvent être payées hors caisse).
+ * Mouvement manuel : autre entrée, fonds de caisse, apport, retrait.
+ * Le solde de la caisse ne se modifie JAMAIS en écrasant un montant : chaque changement est un
+ * mouvement daté, signé et motivé ; un mouvement validé se corrige par un mouvement inverse.
+ * Les dépenses passent par expenseService (elles peuvent être payées hors caisse) ;
+ * un écart constaté en comptant la caisse passe par recordCashCount.
  */
 export async function recordManualMovement(opts: {
-  type: 'other_income' | 'opening_balance' | 'expense';
+  type: ManualCashType | 'expense';
   amount: unknown;
   description?: string;
   method?: PaymentMethod;
@@ -202,7 +217,7 @@ export async function recordManualMovement(opts: {
   actor: Actor;
   expenseId?: Types.ObjectId;
 }) {
-  if (!['other_income', 'expense', 'opening_balance'].includes(opts.type)) {
+  if (!([...MANUAL_CASH_TYPES, 'expense'] as string[]).includes(opts.type)) {
     throw createError('Type de mouvement invalide', 400);
   }
   if (opts.type === 'expense' && !opts.expenseId) {
@@ -212,10 +227,21 @@ export async function recordManualMovement(opts: {
   if (isNaN(occurredAt.getTime())) {
     throw createError('Date invalide', 400);
   }
+  const amount = parseAmount(opts.amount);
+  if (opts.type === 'owner_withdrawal') {
+    // on ne retire pas plus que ce que la caisse contient
+    const balance = await currentCashBalance();
+    if (amount > balance + EPS) {
+      throw createError(
+        `Retrait impossible : la caisse ne contient que ${round(Math.max(0, balance))} DT. Comptez la caisse si ce solde est faux.`,
+        400
+      );
+    }
+  }
   return CashMovement.create({
     type: opts.type,
     direction: DIRECTION[opts.type],
-    amount: parseAmount(opts.amount),
+    amount,
     method: opts.method || 'cash',
     description: (opts.description || '').trim(),
     occurredAt,
@@ -376,6 +402,51 @@ export async function cashSummary(from: Date, to: Date) {
     totalOut,
     theoreticalBalance: round(openingBalance + totalIn - totalOut),
   };
+}
+
+/**
+ * Comptage de la caisse : on saisit l'argent réellement compté. L'écart avec le solde théorique
+ * (somme des mouvements) devient UN mouvement « écart de caisse », avec son motif obligatoire ;
+ * aucun écart : rien n'est enregistré. Le solde n'est jamais écrasé.
+ */
+export async function recordCashCount(opts: {
+  countedAmount: unknown;
+  note?: unknown;
+  actor: Actor;
+}) {
+  const raw =
+    typeof opts.countedAmount === 'string' ? parseFloat(opts.countedAmount) : opts.countedAmount;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw createError('Montant compte invalide (0 ou plus)', 400);
+  }
+  const counted = round(raw);
+  const all = await CashMovement.find().select('direction amount');
+  const expected = round(all.reduce((s, m) => s + signed(m), 0));
+  const difference = round(counted - expected);
+  if (Math.abs(difference) <= EPS) {
+    return { expected, counted, difference: 0, movement: null };
+  }
+  const note = typeof opts.note === 'string' ? opts.note.trim() : '';
+  if (note.length < 3) {
+    throw createError(
+      `Ecart de ${difference > 0 ? '+' : ''}${difference} DT : indiquez sa raison (erreur de rendu de monnaie, oubli de saisie...)`,
+      400
+    );
+  }
+  const movement = await insertOnce({
+    type: 'count_adjustment',
+    direction: difference > 0 ? 'in' : 'out',
+    amount: Math.abs(difference),
+    method: 'cash',
+    description: note,
+    occurredAt: new Date(),
+    countedAmount: counted,
+    expectedAmount: expected,
+    createdBy: { userId: opts.actor.userId as any, email: opts.actor.email },
+    // même état de caisse, même montant compté : un seul écart (double clic, requêtes simultanées)
+    idempotencyKey: `cash-count:v${all.length}:${expected}:${counted}`,
+  });
+  return { expected, counted, difference, movement, created: !!movement };
 }
 
 export async function currentCashBalance() {

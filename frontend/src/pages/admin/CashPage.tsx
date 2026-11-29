@@ -1,8 +1,9 @@
-import { ReactNode, useCallback, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
   Autocomplete,
+  createFilterOptions,
   Box,
   Button,
   ButtonBase,
@@ -28,12 +29,15 @@ import {
   Savings,
   ReceiptLong,
   Block,
+  Calculate,
+  Delete,
 } from '@mui/icons-material';
 import type { PurchaseRecord, Sale, CashMovementRow, CashSummary } from '../../types/admin';
 import PurchasePaymentSelect, {
   PurchasePaymentMethod,
 } from '../../components/admin/PurchasePaymentSelect';
 import PromoPriceCheckbox from '../../components/admin/PromoPriceCheckbox';
+import IngredientQuickCreateDialog from '../../components/admin/IngredientQuickCreateDialog';
 import {
   CASH_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -56,8 +60,71 @@ import {
   StatusBadge,
 } from '../../components/ui';
 import { color } from '../../theme/tokens';
+import CashChoiceDialog from '../../components/admin/CashChoiceDialog';
 
-type IncomeType = 'other_income' | 'opening_balance';
+// Mouvements saisis à la main : jamais un solde écrasé, toujours un mouvement daté et motivé
+type IncomeType = 'other_income' | 'owner_deposit' | 'opening_balance' | 'owner_withdrawal';
+const MANUAL_TYPE_INFO: Record<
+  IncomeType,
+  { title: string; subtitle: string; button: string; done: string; out: boolean }
+> = {
+  other_income: {
+    title: 'Ajouter une entrée',
+    subtitle:
+      'Argent qui entre dans la caisse hors commande. Pour une commande, utilisez « Encaisser ».',
+    button: 'Enregistrer l’entrée',
+    done: 'Entrée enregistrée',
+    out: false,
+  },
+  owner_deposit: {
+    title: 'Apport',
+    subtitle: 'Argent personnel mis dans la caisse (pour rendre la monnaie, payer un achat…).',
+    button: 'Enregistrer l’apport',
+    done: 'Apport enregistré',
+    out: false,
+  },
+  opening_balance: {
+    title: 'Fonds de caisse',
+    subtitle: 'Argent présent dans la caisse au départ, avant le premier mouvement.',
+    button: 'Enregistrer le fonds de caisse',
+    done: 'Fonds de caisse enregistré',
+    out: false,
+  },
+  owner_withdrawal: {
+    title: 'Retrait',
+    subtitle:
+      'Argent sorti de la caisse pour vous ou pour la banque (jamais plus que ce que la caisse contient).',
+    button: 'Enregistrer le retrait',
+    done: 'Retrait enregistré',
+    out: true,
+  },
+};
+
+interface InvoiceLine {
+  key: number;
+  ingredient: any | null;
+  quantity: string;
+  unitPrice: string;
+  promotion: boolean;
+}
+let lineKey = 0;
+const emptyLine = (): InvoiceLine => ({
+  key: ++lineKey,
+  ingredient: null,
+  quantity: '',
+  unitPrice: '',
+  promotion: false,
+});
+// Option « + Créer … » de la liste des ingrédients d'une ligne de facture
+type CreateOption = { __create: true; name: string };
+const isCreate = (o: any): o is CreateOption => !!o && o.__create === true;
+const filterIngredients = createFilterOptions<any>({
+  stringify: (o: any) => (isCreate(o) ? '' : o.name),
+});
+const lineTotal = (l: InvoiceLine) =>
+  (parseFloat(l.quantity) || 0) * (parseFloat(l.unitPrice) || 0);
+const lineReady = (l: InvoiceLine) =>
+  !!l.ingredient && parseFloat(l.quantity) > 0 && parseFloat(l.unitPrice) > 0;
 
 interface ExpenseRow {
   _id: string;
@@ -233,23 +300,40 @@ const CashPage = () => {
     paymentMethod: 'cash_register',
     occurredAt: null,
   });
+  // Facture d'achat recopiée : plusieurs lignes, une seule opération (stock + caisse si payée avec la caisse)
   const [purchase, setPurchase] = useState<{
     open: boolean;
-    ingredient: any | null;
-    quantity: string;
-    unitPrice: string;
+    lines: InvoiceLine[];
     sourceId: string;
-    promotion: boolean;
+    invoiceNumber: string;
+    purchasedAt: string | null;
     paymentMethod: PurchasePaymentMethod;
   }>({
     open: false,
-    ingredient: null,
-    quantity: '',
-    unitPrice: '',
+    lines: [emptyLine()],
     sourceId: '',
-    promotion: false,
+    invoiceNumber: '',
+    purchasedAt: null,
     paymentMethod: 'cash_register',
   });
+  // Comptage de la caisse : l'écart avec le solde théorique devient un mouvement motivé
+  // Entrée / sortie d'argent : une question d'abord, puis le bon formulaire
+  const [choice, setChoice] = useState<'in' | 'out' | null>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [count, setCount] = useState<{ open: boolean; counted: string; note: string }>({
+    open: false,
+    counted: '',
+    note: '',
+  });
+  const [balance, setBalance] = useState<number | null>(null);
+  // Nouvel ingrédient créé depuis la facture : la ligne qui le recevra (null = une nouvelle ligne)
+  const [creating, setCreating] = useState<{ open: boolean; lineKey: number | null; name: string }>(
+    {
+      open: false,
+      lineKey: null,
+      name: '',
+    }
+  );
   const [methodTarget, setMethodTarget] = useState<PurchaseRecord | null>(null);
   const [newMethod, setNewMethod] = useState<PurchasePaymentMethod>('cash_register');
   const [correcting, setCorrecting] = useState<CashMovementRow | null>(null);
@@ -263,6 +347,7 @@ const CashPage = () => {
   const correctOp = useIdempotentAction();
   const cancelOp = useIdempotentAction();
   const collectOp = useIdempotentAction();
+  const countOp = useIdempotentAction();
 
   const load = useCallback(async () => {
     if (!range) return;
@@ -292,9 +377,31 @@ const CashPage = () => {
     refresh();
   };
 
+  const loadBalance = async () => {
+    setBalance(null);
+    try {
+      setBalance((await api.get('/cash/balance')).data.data.balance);
+    } catch {
+      /* toast intercepteur */
+    }
+  };
   const openIncome = (type: IncomeType = 'other_income') => {
     incomeOp.reset();
     setIncome({ open: true, type, amount: '', description: '', method: 'cash', occurredAt: null });
+    loadBalance();
+  };
+  // « Un client paie sa commande » : liste des commandes à encaisser
+  const showReceivables = () => {
+    setTab(1);
+    if (receivables.orders.length === 0) {
+      toast.info('Aucune commande à encaisser sur cette période');
+    }
+    setTimeout(() => tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+  const openCount = () => {
+    countOp.reset();
+    setCount({ open: true, counted: '', note: '' });
+    loadBalance();
   };
   const openExpense = () => {
     expenseOp.reset();
@@ -310,13 +417,13 @@ const CashPage = () => {
     purchaseOp.reset();
     setPurchase({
       open: true,
-      ingredient: null,
-      quantity: '',
-      unitPrice: '',
+      lines: [emptyLine()],
       sourceId: '',
-      promotion: false,
+      invoiceNumber: '',
+      purchasedAt: null,
       paymentMethod: 'cash_register',
     });
+    loadBalance();
     if (ingredients.length === 0) {
       try {
         const [ing, src] = await Promise.all([
@@ -358,9 +465,7 @@ const CashPage = () => {
           },
           withIdempotency(key)
         );
-        toast.success(
-          income.type === 'opening_balance' ? 'Fonds de caisse enregistré' : 'Entrée enregistrée'
-        );
+        toast.success(MANUAL_TYPE_INFO[income.type].done);
         setIncome({ ...income, open: false });
         await after();
       })
@@ -389,31 +494,69 @@ const CashPage = () => {
       })
       .catch(() => undefined);
 
+  const invoiceTotal = purchase.lines.reduce((t, l) => t + lineTotal(l), 0);
+  const invoiceLines = purchase.lines.filter((l) => l.ingredient || l.quantity || l.unitPrice);
+  const invoiceReady = invoiceLines.length > 0 && invoiceLines.every(lineReady);
+  const setLine = (key: number, patch: Partial<InvoiceLine>) =>
+    setPurchase((p) => ({
+      ...p,
+      lines: p.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)),
+    }));
+
   const savePurchase = () =>
     purchaseOp
       .run(async (key) => {
         const res = await api.post(
-          `/ingredients/${purchase.ingredient._id}/purchases`,
+          '/purchases',
           {
-            quantity: parseFloat(purchase.quantity),
-            unitPrice: parseFloat(purchase.unitPrice),
+            invoiceNumber: purchase.invoiceNumber.trim() || undefined,
             sourceId: purchase.sourceId || undefined,
-            promotion: purchase.promotion,
+            purchasedAt: purchase.purchasedAt || undefined,
             paymentMethod: purchase.paymentMethod,
+            items: invoiceLines.map((l) => ({
+              ingredientId: l.ingredient._id,
+              quantity: parseFloat(l.quantity),
+              unitPrice: parseFloat(l.unitPrice),
+              promotion: l.promotion,
+            })),
           },
           withIdempotency(key)
         );
-        const unblocked = res.data.data.unblockedOrders || [];
+        const data = res.data.data;
+        const unblocked = data.unblockedOrders || [];
         toast.success(
-          `Stock +${purchase.quantity} ${purchase.ingredient.unit} ${purchase.ingredient.name} · ` +
-            (res.data.data.cashMovement
-              ? `caisse −${formatDT(res.data.data.cashMovement.amount)}`
+          `Facture enregistrée : ${invoiceLines.length} ligne(s), ${formatDT(data.total)} · stock mis à jour · ` +
+            (data.cashMovement
+              ? `caisse −${formatDT(data.cashMovement.amount)}`
               : `${PURCHASE_PAYMENT_LABELS[purchase.paymentMethod]} : caisse inchangée`) +
             (unblocked.length
               ? ` · ${unblocked.map((u: any) => `CMD-${u.orderNumber}`).join(', ')} ${unblocked.every((u: any) => u.fully) ? 'débloquée(s)' : 'mise(s) à jour'}`
               : '')
         );
         setPurchase({ ...purchase, open: false });
+        await after();
+      })
+      .catch(() => undefined);
+
+  const countDifference =
+    balance !== null && count.counted.trim() !== '' && Number.isFinite(parseFloat(count.counted))
+      ? Math.round((parseFloat(count.counted) - balance) * 1000) / 1000
+      : null;
+  const saveCount = () =>
+    countOp
+      .run(async (key) => {
+        const res = await api.post(
+          '/cash/count',
+          { countedAmount: parseFloat(count.counted), note: count.note },
+          withIdempotency(key)
+        );
+        const d = res.data.data;
+        toast.success(
+          d.difference === 0
+            ? 'Caisse juste : aucun écart'
+            : `Écart de ${d.difference > 0 ? '+' : '−'}${formatDT(Math.abs(d.difference))} enregistré`
+        );
+        setCount({ ...count, open: false });
         await after();
       })
       .catch(() => undefined);
@@ -499,30 +642,36 @@ const CashPage = () => {
               data-tour="cash-add-income"
               variant="outlined"
               color="success"
-              startIcon={<Add />}
-              onClick={() => openIncome()}
+              startIcon={<ArrowDownward />}
+              onClick={() => setChoice('in')}
             >
-              Entrée
+              Entrée d’argent
             </Button>
             <Button
-              data-tour="cash-add-expense"
-              variant="outlined"
-              color="error"
-              startIcon={<Remove />}
-              onClick={openExpense}
-            >
-              Dépense
-            </Button>
-            <Button
-              data-tour="cash-add-purchase"
+              data-tour="cash-add-out"
               variant="contained"
-              startIcon={<Inventory2 />}
-              onClick={openPurchase}
+              startIcon={<ArrowUpward />}
+              onClick={() => setChoice('out')}
             >
-              Achat de stock
+              Sortie d’argent
+            </Button>
+            <Button variant="outlined" startIcon={<Calculate />} onClick={openCount}>
+              Compter la caisse
             </Button>
           </>
         }
+      />
+
+      <CashChoiceDialog
+        direction={choice}
+        onClose={() => setChoice(null)}
+        onPick={(c) => {
+          setChoice(null);
+          if (c === 'purchase') openPurchase();
+          else if (c === 'expense') openExpense();
+          else if (c === 'order_payment') showReceivables();
+          else openIncome(c);
+        }}
       />
 
       <Card sx={{ p: { xs: 1.5, md: 2 }, mb: 2 }}>
@@ -591,6 +740,7 @@ const CashPage = () => {
       </Typography>
 
       <Tabs
+        ref={tabsRef}
         data-tour="cash-tabs"
         value={tab}
         onChange={(_, v) => setTab(v)}
@@ -894,34 +1044,37 @@ const CashPage = () => {
         open={income.open}
         onClose={() => setIncome({ ...income, open: false })}
         maxWidth="xs"
-        title={income.type === 'opening_balance' ? 'Fonds de caisse' : 'Ajouter une entrée'}
-        subtitle="Argent qui entre dans la caisse hors commande. Pour une commande, utilisez « Encaisser »."
+        title={MANUAL_TYPE_INFO[income.type].title}
+        subtitle={MANUAL_TYPE_INFO[income.type].subtitle}
         actions={
           <>
             <Button onClick={() => setIncome({ ...income, open: false })}>Annuler</Button>
             <Button
               variant="contained"
-              color="success"
+              color={MANUAL_TYPE_INFO[income.type].out ? 'error' : 'success'}
               onClick={saveIncome}
-              disabled={!(parseFloat(income.amount) > 0) || incomeOp.busy}
+              disabled={
+                !(parseFloat(income.amount) > 0) ||
+                (income.type === 'owner_withdrawal' &&
+                  balance !== null &&
+                  parseFloat(income.amount) > balance + 0.0005) ||
+                incomeOp.busy
+              }
             >
-              {incomeOp.busy ? 'Enregistrement…' : 'Enregistrer l’entrée'}
+              {incomeOp.busy ? 'Enregistrement…' : MANUAL_TYPE_INFO[income.type].button}
             </Button>
           </>
         }
       >
-        <TextField
-          select
-          fullWidth
-          size="small"
-          label="Type"
-          value={income.type}
-          onChange={(e) => setIncome({ ...income, type: e.target.value as IncomeType })}
-          sx={{ mt: 1, mb: 2 }}
-        >
-          <MenuItem value="other_income">Autre entrée</MenuItem>
-          <MenuItem value="opening_balance">Fonds de caisse (départ)</MenuItem>
-        </TextField>
+        <Box sx={{ mt: 1 }} />
+        {balance !== null && (
+          <Typography variant="body2" sx={{ mb: 1.5, color: color.inkSoft }}>
+            En caisse actuellement : <b>{formatDT(balance)}</b>
+            {income.type === 'owner_withdrawal' && parseFloat(income.amount) > balance + 0.0005
+              ? ' — le retrait dépasse ce montant (comptez la caisse si ce solde est faux).'
+              : ''}
+          </Typography>
+        )}
         <TextField
           fullWidth
           autoFocus
@@ -936,7 +1089,9 @@ const CashPage = () => {
         <TextField
           fullWidth
           size="small"
-          label="Description"
+          label={
+            income.type === 'owner_withdrawal' ? 'Motif (ex : dépôt à la banque)' : 'Description'
+          }
           value={income.description}
           onChange={(e) => setIncome({ ...income, description: e.target.value })}
           sx={{ mb: 2 }}
@@ -969,7 +1124,7 @@ const CashPage = () => {
         onClose={() => setExpense({ ...expense, open: false })}
         maxWidth="xs"
         title="Ajouter une dépense"
-        subtitle="Emballages, gaz, transport… (les ingrédients sont des achats de stock)."
+        subtitle="Gaz, électricité, réparation, nouvelle machine, ustensiles, transport… (ingrédients et emballages : « Ingrédients ou emballages »)."
         actions={
           <>
             <Button onClick={() => setExpense({ ...expense, open: false })}>Annuler</Button>
@@ -1002,7 +1157,7 @@ const CashPage = () => {
           required
           size="small"
           label="Description"
-          placeholder="ex : boîtes à gâteaux"
+          placeholder="ex : bouteille de gaz, réparation du four"
           value={expense.description}
           onChange={(e) => setExpense({ ...expense, description: e.target.value })}
           sx={{ mb: 2 }}
@@ -1021,91 +1176,314 @@ const CashPage = () => {
         </Box>
       </ResponsiveDialog>
 
-      {/* Achat de stock */}
+      {/* Achat de stock : la facture recopiée ligne par ligne */}
       <ResponsiveDialog
         open={purchase.open}
         onClose={() => setPurchase({ ...purchase, open: false })}
-        maxWidth="xs"
-        title="Achat de stock"
-        subtitle="Le stock augmente et les commandes en attente de cet ingrédient sont recalculées."
+        maxWidth="md"
+        title="Achat de stock (facture)"
+        subtitle="Recopiez la facture : le stock de chaque ingrédient augmente ; payée avec la caisse, le total sort de la caisse."
         actions={
           <>
             <Button onClick={() => setPurchase({ ...purchase, open: false })}>Annuler</Button>
             <Button
               variant="contained"
               onClick={savePurchase}
-              disabled={
-                !purchase.ingredient ||
-                !(parseFloat(purchase.quantity) > 0) ||
-                !(parseFloat(purchase.unitPrice) > 0) ||
-                purchaseOp.busy
-              }
+              disabled={!invoiceReady || purchaseOp.busy}
             >
-              {purchaseOp.busy ? 'Enregistrement…' : 'Enregistrer l’achat'}
+              {purchaseOp.busy
+                ? 'Enregistrement…'
+                : `Enregistrer la facture (${formatDT(invoiceTotal)})`}
             </Button>
           </>
         }
       >
-        <Autocomplete
-          options={ingredients}
-          value={purchase.ingredient}
-          onChange={(_, v) => setPurchase({ ...purchase, ingredient: v })}
-          getOptionLabel={(i: any) => `${i.name} (stock ${i.stockQuantity} ${i.unit})`}
-          isOptionEqualToValue={(a: any, b: any) => a._id === b._id}
-          renderInput={(params) => <TextField {...params} size="small" label="Ingrédient *" />}
-          sx={{ mt: 1, mb: 2 }}
-        />
-        <Box sx={{ display: 'flex', gap: 1.5, mb: 2 }}>
-          <TextField
-            size="small"
-            type="number"
-            label={`Quantité${purchase.ingredient ? ` (${purchase.ingredient.unit})` : ''} *`}
-            value={purchase.quantity}
-            onChange={(e) => setPurchase({ ...purchase, quantity: e.target.value })}
-            inputProps={{ min: 0, step: 0.01, inputMode: 'decimal' }}
-            fullWidth
-          />
-          <TextField
-            size="small"
-            type="number"
-            label={`Prix payé${purchase.ingredient ? ` (DT/${purchase.ingredient.unit})` : ''} *`}
-            value={purchase.unitPrice}
-            onChange={(e) => setPurchase({ ...purchase, unitPrice: e.target.value })}
-            inputProps={{ min: 0, step: 0.001, inputMode: 'decimal' }}
-            fullWidth
-          />
-        </Box>
-        <TextField
-          select
-          size="small"
-          fullWidth
-          label="Acheté chez"
-          value={purchase.sourceId}
-          onChange={(e) => setPurchase({ ...purchase, sourceId: e.target.value })}
+        <Box
+          sx={{
+            display: 'grid',
+            gap: 1.5,
+            gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' },
+            mt: 1,
+            mb: 2,
+          }}
         >
-          <MenuItem value="">Non précisé</MenuItem>
-          {sources.map((src) => (
-            <MenuItem key={src._id} value={src._id}>
-              {src.name}
-            </MenuItem>
-          ))}
-        </TextField>
-        {purchase.sourceId && (
-          <Box sx={{ mt: 1 }}>
-            <PromoPriceCheckbox
-              checked={purchase.promotion}
-              onChange={(promotion) => setPurchase({ ...purchase, promotion })}
-              sourceName={sources.find((x) => x._id === purchase.sourceId)?.name || 'la source'}
-            />
-          </Box>
-        )}
-        <Box sx={{ mt: 2 }}>
-          <PurchasePaymentSelect
-            value={purchase.paymentMethod}
-            onChange={(v) => setPurchase({ ...purchase, paymentMethod: v })}
-            amount={(parseFloat(purchase.quantity) || 0) * (parseFloat(purchase.unitPrice) || 0)}
+          <TextField
+            select
+            size="small"
+            label="Fournisseur (acheté chez)"
+            value={purchase.sourceId}
+            onChange={(e) => setPurchase({ ...purchase, sourceId: e.target.value })}
+          >
+            <MenuItem value="">Non précisé</MenuItem>
+            {sources.map((src) => (
+              <MenuItem key={src._id} value={src._id}>
+                {src.name}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            size="small"
+            label="N° de facture"
+            value={purchase.invoiceNumber}
+            onChange={(e) => setPurchase({ ...purchase, invoiceNumber: e.target.value })}
+            inputProps={{ maxLength: 60 }}
+          />
+          <DateTimeField
+            label="Date (vide = maintenant)"
+            value={purchase.purchasedAt}
+            onChange={(v) => setPurchase({ ...purchase, purchasedAt: v })}
           />
         </Box>
+
+        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+          Lignes de la facture
+        </Typography>
+        {purchase.lines.map((l, i) => (
+          <Box
+            key={l.key}
+            sx={{
+              display: 'grid',
+              gap: 1,
+              alignItems: 'center',
+              gridTemplateColumns: { xs: '1fr 1fr', sm: 'minmax(0,2.4fr) 1fr 1fr 0.9fr auto' },
+              mb: 1,
+              pb: 1,
+              borderBottom: `1px dashed ${color.border}`,
+            }}
+          >
+            <Autocomplete
+              options={ingredients}
+              value={l.ingredient}
+              onChange={(_, v) =>
+                isCreate(v)
+                  ? setCreating({ open: true, lineKey: l.key, name: v.name })
+                  : setLine(l.key, { ingredient: v })
+              }
+              filterOptions={(options, state) => {
+                const found = filterIngredients(options, state);
+                const typed = state.inputValue.trim();
+                const exact = options.some(
+                  (o: any) => o.name.toLowerCase() === typed.toLowerCase()
+                );
+                // pas dans la liste : on peut le créer sans quitter la facture
+                return typed && !exact ? [...found, { __create: true, name: typed }] : found;
+              }}
+              getOptionLabel={(o: any) =>
+                isCreate(o)
+                  ? `+ Créer « ${o.name} »`
+                  : `${o.name} (stock ${o.stockQuantity} ${o.unit})`
+              }
+              renderOption={(props, o: any) => (
+                <li {...props} key={isCreate(o) ? '__create' : o._id}>
+                  {isCreate(o) ? (
+                    <Box component="span" sx={{ color: color.primaryDark, fontWeight: 700 }}>
+                      + Créer l’ingrédient « {o.name} »
+                    </Box>
+                  ) : (
+                    `${o.name} (stock ${o.stockQuantity} ${o.unit})`
+                  )}
+                </li>
+              )}
+              isOptionEqualToValue={(a: any, b: any) =>
+                !isCreate(a) && !isCreate(b) && a._id === b._id
+              }
+              renderInput={(params) => (
+                <TextField {...params} size="small" label={`Ingrédient ${i + 1}`} />
+              )}
+              sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}
+            />
+            <TextField
+              size="small"
+              type="number"
+              label={`Quantité${l.ingredient ? ` (${l.ingredient.unit})` : ''}`}
+              value={l.quantity}
+              onChange={(e) => setLine(l.key, { quantity: e.target.value })}
+              inputProps={{ min: 0, step: 0.01, inputMode: 'decimal' }}
+            />
+            <TextField
+              size="small"
+              type="number"
+              label={`Prix payé${l.ingredient ? ` (DT/${l.ingredient.unit})` : ''}`}
+              value={l.unitPrice}
+              onChange={(e) => setLine(l.key, { unitPrice: e.target.value })}
+              inputProps={{ min: 0, step: 0.001, inputMode: 'decimal' }}
+            />
+            <Typography variant="body2" sx={{ fontWeight: 700, textAlign: 'right' }}>
+              {formatDT(lineTotal(l))}
+            </Typography>
+            <Tooltip title="Retirer la ligne">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label={`Retirer la ligne ${i + 1}`}
+                  disabled={purchase.lines.length === 1}
+                  onClick={() =>
+                    setPurchase((p) => ({ ...p, lines: p.lines.filter((x) => x.key !== l.key) }))
+                  }
+                >
+                  <Delete fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            {purchase.sourceId && (
+              <Box sx={{ gridColumn: '1 / -1' }}>
+                <PromoPriceCheckbox
+                  checked={l.promotion}
+                  onChange={(promotion) => setLine(l.key, { promotion })}
+                  sourceName={sources.find((x) => x._id === purchase.sourceId)?.name || 'la source'}
+                />
+              </Box>
+            )}
+          </Box>
+        ))}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', mb: 2 }}>
+          <Button
+            size="small"
+            startIcon={<Add />}
+            disabled={purchase.lines.length >= 100}
+            onClick={() => setPurchase((p) => ({ ...p, lines: [...p.lines, emptyLine()] }))}
+          >
+            Ajouter une ligne
+          </Button>
+          <Button size="small" onClick={() => setCreating({ open: true, lineKey: null, name: '' })}>
+            Nouvel ingrédient…
+          </Button>
+          <Typography sx={{ fontWeight: 800, ml: 'auto' }}>
+            Total : {formatDT(invoiceTotal)}
+          </Typography>
+        </Box>
+        {invoiceLines.length > 0 && !invoiceReady && (
+          <Typography variant="body2" sx={{ color: color.dangerDark, mb: 1.5 }}>
+            Chaque ligne a besoin d’un ingrédient, d’une quantité et du prix réellement payé.
+          </Typography>
+        )}
+        <PurchasePaymentSelect
+          value={purchase.paymentMethod}
+          onChange={(v) => setPurchase({ ...purchase, paymentMethod: v })}
+          amount={invoiceTotal}
+        />
+        {purchase.paymentMethod === 'cash_register' &&
+          balance !== null &&
+          invoiceTotal > balance + 0.0005 && (
+            <Typography variant="body2" sx={{ color: color.warningDark, mt: 1 }}>
+              La caisse contient {formatDT(balance)} : après cet achat elle serait négative.
+              Vérifiez le moyen de paiement, ou comptez la caisse.
+            </Typography>
+          )}
+      </ResponsiveDialog>
+
+      {/* Nouvel ingrédient depuis la facture : ajout rapide, ou plus de détails */}
+      <IngredientQuickCreateDialog
+        open={creating.open}
+        initialName={creating.name}
+        initialPrice={purchase.lines.find((x) => x.key === creating.lineKey)?.unitPrice || ''}
+        source={sources.find((x) => x._id === purchase.sourceId) || null}
+        onClose={() => setCreating({ ...creating, open: false })}
+        onCreated={(ingredient) => {
+          setIngredients((list) =>
+            [...list, ingredient].sort((a, b) => a.name.localeCompare(b.name))
+          );
+          setPurchase((p) => {
+            const target =
+              creating.lineKey ??
+              p.lines.find((x) => !x.ingredient && !x.quantity && !x.unitPrice)?.key ??
+              null;
+            const lines =
+              target === null
+                ? [
+                    ...p.lines,
+                    {
+                      ...emptyLine(),
+                      ingredient,
+                      unitPrice: String(ingredient.pricePerUnit ?? ''),
+                    },
+                  ]
+                : p.lines;
+            return {
+              ...p,
+              lines: lines.map((x) =>
+                x.key === target
+                  ? {
+                      ...x,
+                      ingredient,
+                      unitPrice: x.unitPrice || String(ingredient.pricePerUnit ?? ''),
+                    }
+                  : x
+              ),
+            };
+          });
+          setCreating({ open: false, lineKey: null, name: '' });
+        }}
+      />
+
+      {/* Compter la caisse : l'écart devient un mouvement motivé */}
+      <ResponsiveDialog
+        open={count.open}
+        onClose={() => setCount({ ...count, open: false })}
+        maxWidth="xs"
+        title="Compter la caisse"
+        subtitle="Comptez l’argent réellement présent. S’il y a un écart avec le solde calculé, il est enregistré comme un mouvement, avec sa raison."
+        actions={
+          <>
+            <Button onClick={() => setCount({ ...count, open: false })}>Annuler</Button>
+            <Button
+              variant="contained"
+              onClick={saveCount}
+              disabled={
+                countDifference === null ||
+                parseFloat(count.counted) < 0 ||
+                (countDifference !== 0 && count.note.trim().length < 3) ||
+                countOp.busy
+              }
+            >
+              {countOp.busy
+                ? 'Enregistrement…'
+                : countDifference
+                  ? 'Enregistrer l’écart'
+                  : 'Valider le comptage'}
+            </Button>
+          </>
+        }
+      >
+        <Typography variant="body2" sx={{ mt: 1, mb: 2 }}>
+          Solde calculé (tous les mouvements) : <b>{balance === null ? '…' : formatDT(balance)}</b>
+        </Typography>
+        <TextField
+          fullWidth
+          autoFocus
+          type="number"
+          label="Argent compté"
+          value={count.counted}
+          onChange={(e) => setCount({ ...count, counted: e.target.value })}
+          InputProps={{ endAdornment: <InputAdornment position="end">DT</InputAdornment> }}
+          inputProps={{ min: 0, step: 0.001, inputMode: 'decimal' }}
+          sx={{ mb: 2 }}
+        />
+        {countDifference !== null && (
+          <Typography
+            sx={{
+              mb: 2,
+              fontWeight: 700,
+              color: countDifference === 0 ? color.successDark : color.dangerDark,
+            }}
+          >
+            {countDifference === 0
+              ? 'Caisse juste : aucun écart.'
+              : `Écart : ${countDifference > 0 ? '+' : '−'}${formatDT(Math.abs(countDifference))} (${countDifference > 0 ? 'plus' : 'moins'} d’argent que prévu)`}
+          </Typography>
+        )}
+        {countDifference !== null && countDifference !== 0 && (
+          <TextField
+            fullWidth
+            required
+            size="small"
+            label="Raison de l’écart"
+            placeholder="ex : erreur de rendu de monnaie, vente oubliée"
+            value={count.note}
+            onChange={(e) => setCount({ ...count, note: e.target.value })}
+            inputProps={{ maxLength: 300 }}
+          />
+        )}
       </ResponsiveDialog>
 
       {/* Changer le moyen de paiement d'un achat */}

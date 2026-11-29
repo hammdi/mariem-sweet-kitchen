@@ -67,11 +67,17 @@ export async function recordStockPurchase(opts: {
   paymentMethod: unknown;
   sourceId?: string;
   purchasedAt?: unknown;
+  invoiceNumber?: unknown; // facture recopiee : son numero (facultatif)
   actor: Actor;
 }) {
   if (!Array.isArray(opts.items) || opts.items.length === 0) {
     throw createError('Aucun achat a enregistrer', 400);
   }
+  if (opts.items.length > 100) {
+    throw createError('Une facture contient au plus 100 lignes', 400);
+  }
+  const invoiceNumber =
+    typeof opts.invoiceNumber === 'string' ? opts.invoiceNumber.trim().slice(0, 60) : '';
   const paymentMethod = parsePaymentMethod(opts.paymentMethod);
   const purchasedAt = opts.purchasedAt ? new Date(opts.purchasedAt as string) : new Date();
   if (isNaN(purchasedAt.getTime())) {
@@ -132,6 +138,7 @@ export async function recordStockPurchase(opts: {
         sourceName: source?.name || '',
         purchasedAt,
         purchaseId,
+        ...(invoiceNumber ? { invoiceNumber } : {}),
         paymentMethod,
         createdBy: opts.actor.email,
       })
@@ -196,14 +203,30 @@ export async function recordStockPurchase(opts: {
   // Sortie de caisse UNIQUEMENT si l'achat a été payé avec l'argent de la caisse
   const cashMovement =
     paymentMethod === 'cash_register'
-      ? await purchaseOutflow(entries, opts.actor, unblockedOrders, source, purchasedAt)
+      ? await purchaseOutflow(
+          entries,
+          opts.actor,
+          unblockedOrders,
+          source,
+          purchasedAt,
+          undefined,
+          invoiceNumber
+        )
       : null;
   await StockHistory.updateMany(
     { purchaseId },
     { $set: { unblockedOrders, cashMovementId: cashMovement?._id || null } }
   );
 
-  return { purchaseId, paymentMethod, entries, cashMovement, total, unblockedOrders };
+  return {
+    purchaseId,
+    paymentMethod,
+    entries,
+    cashMovement,
+    total,
+    unblockedOrders,
+    invoiceNumber,
+  };
 }
 
 async function purchaseOutflow(
@@ -212,11 +235,17 @@ async function purchaseOutflow(
   unblockedOrders: IStockHistory['unblockedOrders'],
   source: { _id: unknown; name: string } | null,
   occurredAt: Date,
-  idempotencyKey?: string
+  idempotencyKey?: string,
+  invoiceNumber?: string
 ) {
+  const invoice = invoiceNumber || entries[0]?.invoiceNumber;
   return recordPurchaseOutflow({
     amount: round(entries.reduce((s, e) => s + (e.totalPrice || 0), 0)),
-    description: `Achat de stock : ${entries.map((e) => `${e.ingredientName} ${e.quantity} ${e.unit}`).join(', ')}`,
+    description:
+      `Achat de stock${invoice ? ` (facture ${invoice})` : ''} : ${entries.map((e) => `${e.ingredientName} ${e.quantity} ${e.unit}`).join(', ')}`.slice(
+        0,
+        300
+      ),
     stockHistoryIds: entries.map((e) => e._id as unknown as Types.ObjectId),
     stockItems: entries.map((e) => ({
       ingredientId: e.ingredientId,
@@ -359,6 +388,7 @@ export async function listPurchases(from: Date, to: Date) {
         purchaseId: key,
         date: e.purchasedAt || e.createdAt,
         sourceName: e.sourceName || '',
+        invoiceNumber: e.invoiceNumber || '',
         paymentMethod: e.paymentMethod || (move ? 'cash_register' : 'unknown'),
         cashOut: move ? move.amount : 0,
         unblockedOrders: e.unblockedOrders || [],

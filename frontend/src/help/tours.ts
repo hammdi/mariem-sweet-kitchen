@@ -295,8 +295,8 @@ export const TOURS: Record<string, Tour> = {
       },
       {
         target: 'cash-add-income',
-        title: '« + Entrée »',
-        body: 'Pour l’argent qui entre hors commande (fonds de caisse, autre recette). Les paiements de commandes se font avec « Encaisser ».',
+        title: '« Entrée d’argent »',
+        body: 'L’application demande d’où vient l’argent : paiement d’une commande, pourboire ou vente sans commande, ou votre argent personnel mis dans la caisse.',
       },
     ],
     finish: { label: 'Ouvrir le formulaire d’entrée', to: '/admin/cash?open=income' },
@@ -308,9 +308,9 @@ export const TOURS: Record<string, Tour> = {
     route: '/admin/cash',
     steps: [
       {
-        target: 'cash-add-expense',
-        title: '« − Dépense »',
-        body: 'Emballages, gaz, transport… (pas les ingrédients : ce sont des achats de stock).',
+        target: 'cash-add-out',
+        title: '« Sortie d’argent » → Frais de l’atelier',
+        body: 'Gaz, électricité, réparation, nouvelle machine, transport… (ingrédients et emballages : choisissez « Ingrédients ou emballages »).',
       },
       {
         title: 'Avec quel argent ?',
@@ -326,9 +326,9 @@ export const TOURS: Record<string, Tour> = {
     route: '/admin/cash',
     steps: [
       {
-        target: 'cash-add-purchase',
-        title: '« Achat de stock »',
-        body: 'Pour enregistrer des ingrédients achetés.',
+        target: 'cash-add-out',
+        title: '« Sortie d’argent » → Ingrédients ou emballages',
+        body: 'Recopiez le ticket ou la facture : le stock de chaque article augmente.',
       },
       {
         title: 'Ce que fait un achat',

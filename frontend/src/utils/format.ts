@@ -75,6 +75,9 @@ export const CASH_TYPE_LABELS: Record<string, string> = {
   purchase: 'Achat de stock',
   expense: 'Dépense',
   opening_balance: 'Fonds de caisse',
+  owner_deposit: 'Apport',
+  owner_withdrawal: 'Retrait',
+  count_adjustment: 'Écart de caisse (comptage)',
 };
 
 export const orderRef = (o: { _id: string; orderNumber?: number }) =>
