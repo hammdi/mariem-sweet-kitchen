@@ -8,6 +8,17 @@ import { logger } from '../utils/logger';
 
 const router = express.Router();
 
+export const MIN_PASSWORD_LENGTH = 8;
+// Mots de passe d'exemple (documentation, données de démonstration) ou évidents
+const KNOWN_WEAK = ['admin123', 'password', 'motdepasse', '12345678', '123456789', 'azerty123'];
+
+/** Mot de passe trop court, connu ou évident : à changer. */
+export const isWeakPassword = (pwd: unknown) =>
+  typeof pwd !== 'string' ||
+  pwd.length < MIN_PASSWORD_LENGTH ||
+  KNOWN_WEAK.includes(pwd.toLowerCase()) ||
+  /^(.)\1+$/.test(pwd);
+
 // @desc    Inscription d'un nouvel utilisateur
 // @route   POST /api/auth/register
 // @access  Private (Admin) — le seul role existant est "admin" : une inscription
@@ -111,6 +122,8 @@ router.post(
           lastLogin: user.lastLogin,
         },
         token,
+        // mot de passe d'exemple ou trop court : l'interface demande de le changer
+        weakPassword: isWeakPassword(password),
       },
     });
   })
@@ -180,6 +193,21 @@ router.put(
   asyncHandler(async (req: Request, res: Response) => {
     const { currentPassword, newPassword } = req.body;
     const userId = req.user!._id;
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+      throw createError('Mot de passe actuel et nouveau mot de passe requis', 400);
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      throw createError(
+        `Le nouveau mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères`,
+        400
+      );
+    }
+    if (isWeakPassword(newPassword)) {
+      throw createError('Ce mot de passe est trop simple, choisissez-en un autre', 400);
+    }
+    if (newPassword === currentPassword) {
+      throw createError('Le nouveau mot de passe doit être différent de l’ancien', 400);
+    }
 
     const user = await User.findById(userId).select('+password');
     if (!user) {

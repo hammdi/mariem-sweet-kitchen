@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import { Visibility, VisibilityOff, Email, Lock, Cake } from '@mui/icons-material';
 import { motion } from 'framer-motion';
+import { WEAK_PASSWORD_KEY } from '../components/admin/PasswordGuard';
 
 const LoginPage = () => {
   const navigate = useNavigate();
@@ -35,8 +36,11 @@ const LoginPage = () => {
 
     try {
       const res = await api.post('/auth/login', formData);
-      const { token, user } = res.data.data;
+      const { token, user, weakPassword } = res.data.data;
       localStorage.setItem('token', token);
+      // mot de passe d'exemple ou trop simple : bandeau « changez-le » dans l'admin
+      if (weakPassword) localStorage.setItem(WEAK_PASSWORD_KEY, '1');
+      else localStorage.removeItem(WEAK_PASSWORD_KEY);
       // Synchronise Redux pour que ProtectedRoute voit isAuthenticated = true
       dispatch(setAuth({ user, token }));
       toast.success('Connexion reussie');

@@ -41,6 +41,7 @@ import {
   Storefront,
   Category,
   OpenInNew,
+  LockReset,
 } from '@mui/icons-material';
 import { logout } from '../../store/slices/authSlice';
 import { AdminDataProvider, useAdminData } from '../../context/AdminDataContext';
@@ -54,6 +55,7 @@ import { color, font, layout, motion, radius, shadow } from '../../theme/tokens'
 import Illustration from '../illustrations/Pastry';
 import { formatDT } from '../../utils/format';
 import TopbarKpis from './TopbarKpis';
+import PasswordGuard, { openChangePassword } from '../admin/PasswordGuard';
 import GlobalSearch from './GlobalSearch';
 import { isActive, MAIN_NAV, NavItem, pageTitle, SETTINGS_NAV } from './navigation';
 
@@ -224,6 +226,44 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
   );
 }
 
+function MobileAccountLinks({ onNavigate }: { onNavigate: () => void }) {
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const item = (label: string, icon: ReactNode, onClick: () => void) => (
+    <ButtonBase
+      onClick={() => {
+        onNavigate();
+        onClick();
+      }}
+      sx={{
+        width: '100%',
+        display: 'flex',
+        gap: 1.75,
+        px: 1.75,
+        py: 1.1,
+        borderRadius: `${radius.md}px`,
+        justifyContent: 'flex-start',
+        color: color.ink,
+        fontSize: '0.95rem',
+        '&:hover': { bgcolor: color.bgSubtle },
+        '& svg': { color: color.inkSoft },
+      }}
+    >
+      {icon}
+      {label}
+    </ButtonBase>
+  );
+  return (
+    <>
+      {item('Changer mon mot de passe', <LockReset />, openChangePassword)}
+      {item('Déconnexion', <Logout />, () => {
+        dispatch(logout());
+        navigate('/auth/login');
+      })}
+    </>
+  );
+}
+
 function NavContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -243,6 +283,8 @@ function NavContent({ onNavigate }: { onNavigate?: () => void }) {
         </Box>
         <Divider sx={{ my: 1.5, mx: 1 }} />
         <NavLink item={SETTINGS_NAV} onNavigate={onNavigate} />
+        {/* Menu mobile : pas de menu du compte dans la barre du haut */}
+        {onNavigate && <MobileAccountLinks onNavigate={onNavigate} />}
       </Box>
       {/* Bas du menu : illustration pâtisserie décorative (comme la référence) */}
       <Box
@@ -527,6 +569,17 @@ function UserMenu({ compact = false }: { compact?: boolean }) {
             <OpenInNew fontSize="small" />
           </ListItemIcon>
           Voir le site client
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setAnchor(null);
+            openChangePassword();
+          }}
+        >
+          <ListItemIcon>
+            <LockReset fontSize="small" />
+          </ListItemIcon>
+          Changer mon mot de passe
         </MenuItem>
         <Divider />
         <MenuItem
@@ -882,6 +935,7 @@ function Shell() {
             },
           }}
         >
+          <PasswordGuard />
           <Outlet />
           <Footer />
         </Box>
