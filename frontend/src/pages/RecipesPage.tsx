@@ -1,25 +1,22 @@
 import { useState } from 'react';
-import {
-  Box,
-  ButtonBase,
-  Container,
-  InputAdornment,
-  Skeleton,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
+import { Box, ButtonBase, InputAdornment, Skeleton, TextField, Typography } from '@mui/material';
 import { Search } from '@mui/icons-material';
 import CatalogCard from '../components/catalog/CatalogCard';
 import { useCatalog } from '../components/catalog/useCatalog';
 import { useBusiness } from '../hooks/useBusiness';
-import { pub } from '../components/catalog/publicTheme';
 import { useSeo } from '../hooks/useSeo';
-import { color, font, radius } from '../theme/tokens';
+import { BRAND } from '../brand/brand';
+import Reveal from '../storefront/Reveal';
+import { categoryLabel } from '../storefront/content';
+import { displaySx, sf } from '../storefront/theme';
+import { Page, PageHeader } from '../storefront/ui';
 
-/** Catalogue client : photos, descriptions et prix — sans composition. */
+/** Catalogue client : photos, descriptions, formats et prix — sans composition. */
 const RecipesPage = () => {
+  const [params, setParams] = useSearchParams();
+  const category = params.get('categorie') || '';
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
   const { items, categories } = useCatalog({ search, category });
   const business = useBusiness();
   useSeo({
@@ -28,56 +25,62 @@ const RecipesPage = () => {
       'Toutes nos créations faites maison : photos, formats et prix. Commandez en ligne, paiement en espèces à la récupération.',
     canonicalPath: '/catalogue',
   });
+  const setCategory = (c: string) => {
+    const next = new URLSearchParams(params);
+    if (c) next.set('categorie', c);
+    else next.delete('categorie');
+    setParams(next, { replace: true });
+  };
 
   return (
-    <Box sx={{ bgcolor: color.bg, minHeight: '70vh' }}>
-      <Box
-        sx={{
-          background: `linear-gradient(135deg, ${color.cream} 0%, ${color.primaryTint} 100%)`,
-          py: { xs: 5, md: 7 },
-        }}
+    <>
+      <PageHeader
+        overline="Fait maison, sur commande"
+        title="Notre catalogue"
+        intro="Choisissez votre création, son format et la date : nous vous rappelons pour confirmer."
       >
-        <Container maxWidth="lg">
-          <Typography variant="overline" sx={{ color: pub.accent }}>
-            Fait maison, sur commande
-          </Typography>
-          <Typography
-            component="h1"
-            sx={{ fontFamily: font.brand, fontWeight: 700, fontSize: { xs: '2.2rem', md: '3rem' } }}
-          >
-            Notre catalogue
-          </Typography>
-          <Typography sx={{ color: color.inkSoft, mt: 1, maxWidth: 560 }}>
-            Choisissez votre création, son format et la date : nous vous rappelons pour confirmer.
-          </Typography>
-          <TextField
-            placeholder="Rechercher une création…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            inputProps={{ 'aria-label': 'Rechercher une création' }}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search />
-                </InputAdornment>
-              ),
-            }}
-            sx={{
-              mt: 3,
-              width: { xs: '100%', sm: 420 },
-              bgcolor: color.surface,
-              borderRadius: `${radius.md}px`,
-            }}
-          />
-        </Container>
-      </Box>
+        <TextField
+          placeholder="Rechercher une création…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          inputProps={{ 'aria-label': 'Rechercher une création' }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search sx={{ color: sf.terracotta }} />
+              </InputAdornment>
+            ),
+          }}
+          sx={{
+            mt: 4,
+            width: { xs: '100%', sm: 460 },
+            '& .MuiOutlinedInput-root': { borderRadius: 999, pl: 1 },
+          }}
+        />
+      </PageHeader>
 
-      <Container maxWidth="lg" sx={{ py: { xs: 4, md: 6 } }}>
+      <Page sx={{ py: { xs: 5, md: 8 } }}>
+        {/* Pendant le chargement : place réservée pour les filtres et le compteur (pas de décalage) */}
+        {items === null && categories.length === 0 && (
+          <Box aria-hidden>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: { xs: 3.5, md: 5 } }}>
+              {[64, 96, 110, 88].map((w) => (
+                <Skeleton
+                  key={w}
+                  variant="rounded"
+                  sx={{ width: w, height: 42, borderRadius: 999 }}
+                />
+              ))}
+            </Box>
+            <Skeleton variant="text" sx={{ width: 110, mb: 2.5, fontSize: '0.95rem' }} />
+          </Box>
+        )}
+
         {categories.length > 1 && (
           <Box
             role="group"
             aria-label="Catégories"
-            sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 3 }}
+            sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: { xs: 3.5, md: 5 } }}
           >
             {['', ...categories].map((c) => {
               const active = category === c;
@@ -87,23 +90,31 @@ const RecipesPage = () => {
                   aria-pressed={active}
                   onClick={() => setCategory(c)}
                   sx={{
-                    px: 2,
-                    py: 0.9,
-                    borderRadius: `${radius.pill}px`,
-                    fontWeight: 600,
-                    fontSize: '0.9rem',
-                    textTransform: 'capitalize',
-                    border: `1px solid ${active ? color.primary : color.borderStrong}`,
-                    bgcolor: active ? color.primary : color.surface,
-                    color: active ? '#fff' : color.ink,
-                    transition: 'background-color 200ms ease, border-color 200ms ease',
+                    px: 2.25,
+                    py: 1,
+                    borderRadius: 999,
+                    fontWeight: 700,
+                    fontSize: '0.95rem',
+                    border: `1px solid ${active ? sf.chocolate : sf.lineStrong}`,
+                    bgcolor: active ? sf.chocolate : sf.paper,
+                    color: active ? sf.cream : sf.ink,
+                    transition: `background-color 250ms ${sf.ease}, border-color 250ms ${sf.ease}, color 250ms ${sf.ease}`,
+                    '&:hover': { borderColor: sf.chocolate },
+                    '&.Mui-focusVisible': { outline: `3px solid ${sf.honey}`, outlineOffset: 2 },
                   }}
                 >
-                  {c || 'Tout'}
+                  {c ? categoryLabel(c) : 'Tout'}
                 </ButtonBase>
               );
             })}
           </Box>
+        )}
+
+        {items !== null && items.length > 0 && (
+          <Typography aria-live="polite" sx={{ color: sf.inkMuted, mb: 2.5, fontSize: '0.95rem' }}>
+            {items.length} création{items.length > 1 ? 's' : ''}
+            {category ? ` · ${categoryLabel(category)}` : ''}
+          </Typography>
         )}
 
         <Box
@@ -114,39 +125,44 @@ const RecipesPage = () => {
               sm: 'repeat(2, minmax(0, 1fr))',
               md: 'repeat(3, minmax(0, 1fr))',
             },
-            gap: 3,
+            gap: { xs: 2.5, md: 3 },
           }}
         >
           {items === null
             ? [0, 1, 2, 3, 4, 5].map((i) => (
-                <Skeleton
-                  key={i}
-                  variant="rounded"
-                  sx={{ height: 360, borderRadius: `${radius.xl}px` }}
-                />
+                <Skeleton key={i} variant="rounded" sx={{ height: 440, borderRadius: '24px' }} />
               ))
-            : items.map((item, i) => (
-                <CatalogCard key={item._id} item={item} headingLevel="h2" priority={i < 3} />
-              ))}
+            : items.map((item, i) =>
+                i < 3 ? (
+                  <CatalogCard key={item._id} item={item} headingLevel="h2" priority />
+                ) : (
+                  <Reveal key={item._id} delay={(i % 3) * 80}>
+                    <CatalogCard item={item} headingLevel="h2" />
+                  </Reveal>
+                )
+              )}
         </Box>
 
         {items !== null && items.length === 0 && (
           <Box sx={{ textAlign: 'center', py: 8 }}>
-            <Box sx={{ fontSize: 48 }} aria-hidden>
-              🧁
-            </Box>
-            <Typography sx={{ fontWeight: 700, mt: 1 }}>
+            <Box
+              component="img"
+              src={BRAND.assets.symbol}
+              alt=""
+              sx={{ width: 72, opacity: 0.8 }}
+            />
+            <Typography sx={{ ...displaySx, fontSize: '2rem', mt: 2 }}>
               {search || category ? 'Aucune création ne correspond' : 'Le catalogue arrive bientôt'}
             </Typography>
-            <Typography variant="body2" sx={{ color: color.inkSoft }}>
+            <Typography sx={{ color: sf.inkSoft, mt: 1 }}>
               {search || category
                 ? 'Essayez un autre mot ou une autre catégorie.'
                 : 'Revenez très vite !'}
             </Typography>
           </Box>
         )}
-      </Container>
-    </Box>
+      </Page>
+    </>
   );
 };
 

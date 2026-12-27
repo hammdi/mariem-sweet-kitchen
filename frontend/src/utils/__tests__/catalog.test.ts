@@ -105,6 +105,9 @@ describe('catalogue client : prix de vente', () => {
     expect(clampQuantity(formats[0], 4)).toBe(6);
     expect(clampQuantity(formats[0], 13)).toBe(12);
     expect(clampQuantity(formats[0], 16)).toBe(18);
+    // plafond du serveur (1000) ramené sur le pas : jamais une quantité refusée
+    expect(clampQuantity(formats[0], 5000)).toBe(996);
+    expect(clampQuantity({ minQuantity: 1, step: 1 }, 5000)).toBe(1000);
   });
 
   it('vente entière par défaut ; prix masqué = « sur demande »', () => {

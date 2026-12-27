@@ -28,17 +28,17 @@ interface OrderDatePickerProps {
 
 const MONTHS = [
   'Janvier',
-  'Fevrier',
+  'Février',
   'Mars',
   'Avril',
   'Mai',
   'Juin',
   'Juillet',
-  'Aout',
+  'Août',
   'Septembre',
   'Octobre',
   'Novembre',
-  'Decembre',
+  'Décembre',
 ];
 const DAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 

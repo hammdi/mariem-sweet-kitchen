@@ -35,6 +35,7 @@ import { Ingredient } from '../models/Ingredient';
 import { Recipe } from '../models/Recipe';
 import { Settings } from '../models/Settings';
 import { BusinessProfile } from '../models/BusinessProfile';
+import { TelegramService } from '../services/telegramService';
 
 const MODELS = [User, Ingredient, Recipe, Settings, BusinessProfile];
 const clearAll = () =>
@@ -133,7 +134,14 @@ describeDb('référencement (intégration)', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('xml');
     const locs = [...res.text.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    expect(locs).toEqual([`${SITE}/`, `${SITE}/catalogue`, `${SITE}/catalogue/cloudy-cake`]);
+    expect(locs).toEqual([
+      `${SITE}/`,
+      `${SITE}/catalogue`,
+      `${SITE}/notre-histoire`,
+      `${SITE}/savoir-faire`,
+      `${SITE}/contact`,
+      `${SITE}/catalogue/cloudy-cake`,
+    ]);
     expect(res.text).toContain(`<image:loc>${SITE}/api/files/abc123</image:loc>`);
     expect(res.text).not.toContain('.svg');
     expect(res.text).not.toContain('admin');
@@ -270,5 +278,104 @@ describeDb('référencement (intégration)', () => {
     expect(html).toContain('<title>Cloudy Cake | ');
     expect(ldOf(html).find((d) => d['@type'] === 'Product').offers).toBeUndefined();
     await Settings.deleteOne({ key: 'catalogShowPrices' });
+  });
+
+  it('pages Notre histoire, Savoir-faire, Contact : indexables, titres uniques, rien d’inventé', async () => {
+    const titles = new Set<string>();
+    for (const url of ['/notre-histoire', '/savoir-faire', '/contact']) {
+      const res = await request(app).get(url);
+      expect([url, res.status]).toEqual([url, 200]);
+      expect(res.headers['x-robots-tag']).toBeUndefined();
+      expect(res.text).toContain(`<link rel="canonical" href="${SITE}${url}">`);
+      titles.add(res.text.match(/<title>([^<]*)<\/title>/)![1]);
+      expect(ldOf(res.text).some((d) => d['@type'] === 'BreadcrumbList')).toBe(true);
+      expect(res.text).not.toMatch(/aggregateRating|review|depuis 19|depuis 20/i);
+    }
+    expect(titles.size).toBe(3);
+    // histoire saisie par l'atelier : publiée telle quelle
+    await request(app)
+      .put('/api/business')
+      .set(auth)
+      .send({ story: 'Premier paragraphe.\n\nDeuxième paragraphe.' })
+      .expect(200);
+    const story = (await request(app).get('/notre-histoire')).text;
+    expect(story).toContain('<p>Premier paragraphe.</p><p>Deuxième paragraphe.</p>');
+    await request(app).put('/api/business').set(auth).send({ story: '' }).expect(200);
+  });
+
+  it('photo d’accueil : seulement une photo envoyée depuis l’admin ; partage de l’accueil', async () => {
+    const bad = await request(app)
+      .put('/api/business')
+      .set(auth)
+      .send({ heroImage: 'https://ailleurs.example/photo.jpg' });
+    expect(bad.status).toBe(400);
+    await request(app)
+      .put('/api/business')
+      .set(auth)
+      .send({ heroImage: '/api/files/0123456789abcdef01234567' })
+      .expect(200);
+    const html = (await request(app).get('/')).text;
+    expect(meta(html, 'property', 'og:image')).toBe(`${SITE}/api/files/0123456789abcdef01234567`);
+    await request(app).put('/api/business').set(auth).send({ heroImage: '' }).expect(200);
+  });
+
+  it('formulaire de contact : validé, limité, refusé proprement sans Telegram', async () => {
+    expect((await request(app).get('/api/business')).body.data.contactForm).toBe(false);
+    const bad = await request(app).post('/api/contact').send({ name: 'A', message: 'Bonjour' });
+    expect(bad.status).toBe(400);
+    const noReply = await request(app)
+      .post('/api/contact')
+      .send({ name: 'Amel', message: 'Bonjour, une question' });
+    expect(noReply.body.message).toMatch(/téléphone ou un e-mail/);
+    // robot (champ invisible rempli) : réponse normale, rien d'envoyé
+    const bot = await request(app)
+      .post('/api/contact')
+      .send({ name: 'x', website: 'spam.example', message: 'spam' });
+    expect(bot.status).toBe(200);
+    const off = await request(app)
+      .post('/api/contact')
+      .send({ name: 'Amel', phone: '+216 22 123 456', message: 'Bonjour, une question' });
+    expect(off.status).toBe(503);
+  });
+
+  it('formulaire de contact avec Telegram : message échappé, fautes non comptées, envois limités', async () => {
+    const enabled = jest.spyOn(TelegramService, 'isEnabled').mockReturnValue(true);
+    const send = jest.spyOn(TelegramService, 'sendChecked').mockResolvedValue(true);
+    try {
+      // des fautes de saisie répétées ne bloquent pas le visiteur
+      for (let i = 0; i < 8; i++) {
+        const r = await request(app).post('/api/contact').send({ name: 'A', message: 'Bonjour' });
+        expect(r.status).toBe(400);
+      }
+      const ok = await request(app).post('/api/contact').send({
+        name: 'Amel <b>',
+        email: 'amel@example.com',
+        message: '<script>x</script> une question',
+      });
+      expect(ok.status).toBe(200);
+      const text = send.mock.calls[0][0];
+      expect(text).toContain('&lt;script&gt;');
+      expect(text).not.toContain('<script>');
+      expect(text).toContain('Amel &lt;b&gt;');
+
+      // au plus 5 messages transmis par heure et par adresse
+      let accepted = 1;
+      let limited = false;
+      for (let i = 0; i < 6 && !limited; i++) {
+        const r = await request(app)
+          .post('/api/contact')
+          .send({ name: 'Amel', phone: '+216 22 123 456', message: 'Encore une question' });
+        if (r.status === 429) {
+          limited = true;
+        } else {
+          accepted++;
+        }
+      }
+      expect(limited).toBe(true);
+      expect(accepted).toBeLessThanOrEqual(5);
+    } finally {
+      enabled.mockRestore();
+      send.mockRestore();
+    }
   });
 });

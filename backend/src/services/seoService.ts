@@ -2,6 +2,7 @@ import { CatalogItem } from './catalogService';
 import { BRAND_FILES } from '../config/brand';
 import { PublicProfile } from '../models/BusinessProfile';
 import { UNIT_LABELS } from './commercialPricing';
+import { CRAFT_POINTS, STORY_DEFAULT } from '../config/publicPages';
 
 /**
  * PAGES LISIBLES PAR LES MOTEURS DE RECHERCHE ET LES RÉSEAUX SOCIAUX
@@ -167,7 +168,7 @@ const breadcrumb = (ctx: SeoContext, items: { name: string; url: string }[]) => 
 });
 
 const nav = (ctx: SeoContext) =>
-  `<header class="seo-header"><a href="/">${esc(ctx.profile.name)}</a><nav aria-label="Navigation"><a href="/">Accueil</a> · <a href="/catalogue">Catalogue</a></nav></header>`;
+  `<header class="seo-header"><a href="/">${esc(ctx.profile.name)}</a><nav aria-label="Navigation"><a href="/">Accueil</a> · <a href="/catalogue">Catalogue</a> · <a href="/notre-histoire">Notre histoire</a> · <a href="/savoir-faire">Savoir-faire</a> · <a href="/contact">Contact</a></nav></header>`;
 
 const card = (item: CatalogItem) => {
   const price = priceText(item);
@@ -193,10 +194,12 @@ export function homePage(ctx: SeoContext, items: CatalogItem[]): PageMeta {
     description: description.slice(0, 300),
     canonical: `${ctx.site}/`,
     robots: 'index,follow',
-    image: shareImage(
-      ctx,
-      items.find((i) => i.images.some((u) => !/\.svg$/i.test(u)))
-    ),
+    image: p.heroImage
+      ? abs(ctx.site, p.heroImage)
+      : shareImage(
+          ctx,
+          items.find((i) => i.images.some((u) => !/\.svg$/i.test(u)))
+        ),
     type: 'website',
     jsonLd: [
       businessJsonLd(ctx),
@@ -301,6 +304,71 @@ export function productPage(ctx: SeoContext, item: CatalogItem): PageMeta {
         ? `<ul>${item.recommendations.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`
         : ''
     }<h2>Formats et prix</h2><ul>${formats}</ul></article></main>`,
+  };
+}
+
+const paragraphs = (text: string) =>
+  text
+    .split(/\n\s*\n|\n/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+/** Pages éditoriales : Notre histoire, Savoir-faire, Contact. */
+export function editorialPage(
+  ctx: SeoContext,
+  page: 'notre-histoire' | 'savoir-faire' | 'contact'
+): PageMeta {
+  const p = ctx.profile;
+  const url = `${ctx.site}/${page}`;
+  let title: string;
+  let h1: string;
+  let description: string;
+  let content: string;
+  if (page === 'notre-histoire') {
+    const story = p.story ? paragraphs(p.story) : STORY_DEFAULT;
+    h1 = 'Notre histoire';
+    title = `Notre histoire — ${p.name}`;
+    description = story.join(' ').slice(0, 300);
+    content = story.map((t) => `<p>${esc(t)}</p>`).join('');
+  } else if (page === 'savoir-faire') {
+    h1 = 'Notre savoir-faire';
+    title = `Savoir-faire — pâtisserie artisanale faite maison | ${p.name}`;
+    description = `${CRAFT_POINTS.map((c) => c.title).join(', ')}.`;
+    content = CRAFT_POINTS.map((c) => `<h2>${esc(c.title)}</h2><p>${esc(c.text)}</p>`).join('');
+  } else {
+    h1 = 'Contact';
+    title = `Contact et commandes — ${p.name}`;
+    const channels = [
+      p.phone && `Téléphone : ${p.phone}`,
+      p.whatsapp && `WhatsApp : ${p.whatsapp}`,
+      p.email && `E-mail : ${p.email}`,
+      p.address && `Adresse : ${p.address}`,
+      p.serviceArea && `Zone : ${p.serviceArea}`,
+      p.openingHours && `Horaires : ${p.openingHours}`,
+    ].filter(Boolean) as string[];
+    description = `Contactez ${p.name} pour une commande ou une question${
+      channels.length ? ` : ${channels.slice(0, 2).join(', ')}` : ''
+    }.`;
+    content = channels.length
+      ? `<ul>${channels.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
+      : '<p>Commandez directement depuis le catalogue : nous vous rappelons pour confirmer.</p>';
+  }
+  return {
+    status: 200,
+    title,
+    description: description.slice(0, 300),
+    canonical: url,
+    robots: 'index,follow',
+    image: p.heroImage ? abs(ctx.site, p.heroImage) : `${ctx.site}${BRAND_FILES.share}`,
+    type: 'website',
+    jsonLd: [
+      ...(page === 'contact' ? [businessJsonLd(ctx)] : []),
+      breadcrumb(ctx, [
+        { name: 'Accueil', url: `${ctx.site}/` },
+        { name: h1, url },
+      ]),
+    ],
+    body: `${nav(ctx)}<main><h1>${esc(h1)}</h1>${content}<p><a href="/catalogue">Voir le catalogue</a></p></main>`,
   };
 }
 

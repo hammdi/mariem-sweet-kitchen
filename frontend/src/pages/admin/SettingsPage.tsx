@@ -26,6 +26,9 @@ import {
   Visibility,
   Home,
   Place,
+  AutoStories,
+  AddPhotoAlternate,
+  DeleteOutline,
 } from '@mui/icons-material';
 import MapView from '../../components/map/MapView';
 import LocationPickerDialog from '../../components/map/LocationPickerDialog';
@@ -106,6 +109,7 @@ const SettingsPage = () => {
   const [homeOpen, setHomeOpen] = useState(false);
   // Fiche publique du commerce (site client, Google, réseaux sociaux) — enregistrée sur le serveur
   const [profile, setProfile] = useState<BusinessProfile>(DEFAULT_PROFILE);
+  const [heroUploading, setHeroUploading] = useState(false);
 
   useEffect(() => {
     api
@@ -449,6 +453,111 @@ const SettingsPage = () => {
                 value={profile.tiktokUrl}
                 onChange={(e) => setProfile({ ...profile, tiktokUrl: e.target.value })}
               />
+            </Box>
+          </Section>
+          <Section
+            icon={<AutoStories />}
+            title="Site client : photo d’accueil et histoire"
+            subtitle="La photo s’affiche en grand en haut de la page d’accueil. L’histoire remplit la page « Notre histoire ». Vide : le site affiche seulement des faits sur votre façon de travailler."
+          >
+            <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', mb: 2.5 }}>
+              <Box
+                sx={{
+                  width: 200,
+                  aspectRatio: '16 / 10',
+                  borderRadius: 2,
+                  overflow: 'hidden',
+                  bgcolor: color.bgSubtle,
+                  border: `1px solid ${color.border}`,
+                  display: 'grid',
+                  placeItems: 'center',
+                }}
+              >
+                {profile.heroImage ? (
+                  <Box
+                    component="img"
+                    src={profile.heroImage}
+                    alt="Photo d’accueil"
+                    sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <Typography
+                    variant="caption"
+                    sx={{ color: color.inkSoft, px: 2, textAlign: 'center' }}
+                  >
+                    Aucune photo : la première photo du catalogue est utilisée
+                  </Typography>
+                )}
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <input
+                  accept="image/jpeg,image/png,image/webp"
+                  id="hero-image-upload"
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setHeroUploading(true);
+                    try {
+                      const formData = new FormData();
+                      formData.append('images', file);
+                      const res = await api.post('/upload', formData, {
+                        headers: { 'Content-Type': 'multipart/form-data' },
+                      });
+                      const url: string | undefined = res.data.data?.urls?.[0];
+                      if (url) {
+                        setProfile((p) => ({ ...p, heroImage: url }));
+                        toast.info('Photo prête : cliquez sur « Enregistrer »');
+                      }
+                    } catch (err: any) {
+                      toast.error(
+                        err.response?.data?.message || 'La photo n’a pas pu être envoyée'
+                      );
+                    }
+                    setHeroUploading(false);
+                    e.target.value = '';
+                  }}
+                />
+                <label htmlFor="hero-image-upload">
+                  <Button
+                    component="span"
+                    variant="outlined"
+                    startIcon={<AddPhotoAlternate />}
+                    disabled={heroUploading}
+                  >
+                    {heroUploading
+                      ? 'Envoi…'
+                      : profile.heroImage
+                        ? 'Changer la photo'
+                        : 'Choisir une photo'}
+                  </Button>
+                </label>
+                {profile.heroImage && (
+                  <Button
+                    color="error"
+                    startIcon={<DeleteOutline />}
+                    onClick={() => setProfile({ ...profile, heroImage: '' })}
+                  >
+                    Retirer
+                  </Button>
+                )}
+              </Box>
+            </Box>
+            <TextField
+              fullWidth
+              label="Notre histoire"
+              value={profile.story}
+              onChange={(e) => setProfile({ ...profile, story: e.target.value })}
+              multiline
+              minRows={4}
+              inputProps={{ maxLength: 4000 }}
+              helperText="Votre histoire, avec vos mots. Une ligne vide sépare deux paragraphes. Seulement des faits vrais."
+            />
+            <Box sx={{ mt: 1 }}>
+              <Button size="small" href="/notre-histoire" target="_blank" rel="noopener">
+                Voir la page « Notre histoire »
+              </Button>
             </Box>
           </Section>
           <Card

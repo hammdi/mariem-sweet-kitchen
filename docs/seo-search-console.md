@@ -6,15 +6,15 @@ voit correctement les pages, et à corriger ce qui bloque.
 
 ## 1. Ce que le site fournit déjà
 
-| Élément                         | Adresse                                         | Contenu                                                                                           |
-| ------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Plan du site                    | `/sitemap.xml`                                  | accueil, `/catalogue`, une ligne par création publique (`/catalogue/<nom>`), avec ses photos      |
-| Règles d'exploration            | `/robots.txt`                                   | tout est autorisé sauf `/admin`, `/auth` et `/api/` (les photos `/api/files/` restent autorisées) |
-| Adresse canonique               | balise `<link rel="canonical">` sur chaque page | toujours l'adresse propre, en minuscules, sans `/` final                                          |
-| Pages privées                   | `/admin/*`, `/auth/*`                           | `noindex` dans la page **et** en-tête HTTP `X-Robots-Tag: noindex`                                |
-| Anciennes adresses              | `/recipes`, `/recipes/<id>`, `/catalogue/<id>`  | redirection 301 vers l'adresse propre                                                             |
-| Page inconnue                   | n'importe quelle autre adresse                  | vraie erreur 404, `noindex`                                                                       |
-| Contenu lisible sans JavaScript | toutes les pages publiques                      | le serveur insère titre, description, prix et données structurées (JSON-LD) dans le HTML envoyé   |
+| Élément                         | Adresse                                         | Contenu                                                                                                                                      |
+| ------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan du site                    | `/sitemap.xml`                                  | accueil, `/catalogue`, `/notre-histoire`, `/savoir-faire`, `/contact`, une ligne par création publique (`/catalogue/<nom>`), avec ses photos |
+| Règles d'exploration            | `/robots.txt`                                   | tout est autorisé sauf `/admin`, `/auth` et `/api/` (les photos `/api/files/` restent autorisées)                                            |
+| Adresse canonique               | balise `<link rel="canonical">` sur chaque page | toujours l'adresse propre, en minuscules, sans `/` final                                                                                     |
+| Pages privées                   | `/admin/*`, `/auth/*`                           | `noindex` dans la page **et** en-tête HTTP `X-Robots-Tag: noindex`                                                                           |
+| Anciennes adresses              | `/recipes`, `/recipes/<id>`, `/catalogue/<id>`  | redirection 301 vers l'adresse propre                                                                                                        |
+| Page inconnue                   | n'importe quelle autre adresse                  | vraie erreur 404, `noindex`                                                                                                                  |
+| Contenu lisible sans JavaScript | toutes les pages publiques                      | le serveur insère titre, description, prix et données structurées (JSON-LD) dans le HTML envoyé                                              |
 
 L'adresse de base utilisée dans ces fichiers vient de la variable `PUBLIC_SITE_URL`
 (dans `render.yaml` : `https://mariem-sweet-kitchen.onrender.com`).

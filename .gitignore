@@ -120,3 +120,8 @@ Thumbs.db
 *.sqlite
 backend/.env.production
 backend/.env
+
+# Ressources de travail (maquettes, kit de marque source) : hors dépôt.
+# Les fichiers utiles au site sont copiés dans frontend/public/brand/.
+desing/
+Pastry brand kit/

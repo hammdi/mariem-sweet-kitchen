@@ -1,20 +1,24 @@
-import { Box, Container, Typography, Link, Grid, IconButton } from '@mui/material';
+import { Box, Button, IconButton, Link, Typography } from '@mui/material';
 import {
+  ArrowForward,
+  Email,
   Facebook,
   Instagram,
-  Email,
-  Phone,
   LocationOn,
   LockOutlined,
-  WhatsApp,
-  Schedule,
+  Phone,
   Place,
+  Schedule,
+  WhatsApp,
 } from '@mui/icons-material';
 import { Link as RouterLink } from 'react-router-dom';
 import { useBusiness } from '../../hooks/useBusiness';
 import BrandLogo from '../../brand/BrandLogo';
 import { whatsappUrl } from '../catalog/catalog';
 import { pub } from '../catalog/publicTheme';
+import { displaySx, overlineSx, sf } from '../../storefront/theme';
+import { BrandPattern, Page, PatternBand } from '../../storefront/ui';
+import { NAV_ITEMS } from './Header';
 
 /**
  * Pied de page du site client. Coordonnées et réseaux sociaux affichés
@@ -31,14 +35,21 @@ const TikTok = () => (
   </Box>
 );
 
-const Footer = () => {
+export function useSocials() {
   const b = useBusiness();
-  const wa = whatsappUrl(b.whatsapp);
-  const socials = [
+  return [
     { url: b.facebookUrl, label: 'Facebook', icon: <Facebook /> },
     { url: b.instagramUrl, label: 'Instagram', icon: <Instagram /> },
     { url: b.tiktokUrl, label: 'TikTok', icon: <TikTok /> },
   ].filter((s) => s.url);
+}
+
+const heading = { ...overlineSx, color: sf.honey, fontSize: '0.76rem', mb: 2 } as const;
+
+const Footer = () => {
+  const b = useBusiness();
+  const wa = whatsappUrl(b.whatsapp);
+  const socials = useSocials();
   const contacts = [
     b.phone && {
       icon: <Phone fontSize="small" />,
@@ -55,20 +66,79 @@ const Footer = () => {
   return (
     <Box
       component="footer"
-      sx={{ bgcolor: pub.footerBg, color: pub.footerText, py: 4, mt: 'auto' }}
+      sx={{
+        position: 'relative',
+        overflow: 'hidden',
+        bgcolor: pub.footerBg,
+        color: pub.footerText,
+        mt: 'auto',
+      }}
     >
-      <Container maxWidth="lg">
-        <Grid container spacing={{ xs: 3, md: 4 }}>
-          <Grid item xs={12} md={5}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-              <BrandLogo name={b.name} size={44} tone="light" showTagline />
-            </Box>
-            <Typography variant="body2" sx={{ mb: 2, color: pub.footerMuted }}>
+      <PatternBand height={28} size={56} />
+      <BrandPattern light opacity={0.05} />
+      <Page sx={{ position: 'relative', pt: { xs: 7, md: 9 }, pb: 4 }}>
+        {/* Appel à commander */}
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: { xs: 'column', md: 'row' },
+            alignItems: { md: 'center' },
+            justifyContent: 'space-between',
+            gap: 3,
+            pb: { xs: 5, md: 7 },
+            mb: { xs: 5, md: 7 },
+            borderBottom: '1px solid rgba(251,244,230,0.16)',
+          }}
+        >
+          <Typography
+            component="p"
+            sx={{
+              ...displaySx,
+              color: sf.cream,
+              fontSize: { xs: '2rem', md: '2.8rem' },
+              maxWidth: 640,
+            }}
+          >
+            Une envie, une date&nbsp;? Commandez votre prochaine création.
+          </Typography>
+          <Button
+            component={RouterLink}
+            to="/catalogue"
+            size="large"
+            endIcon={<ArrowForward />}
+            sx={{
+              bgcolor: sf.cream,
+              color: sf.chocolate,
+              alignSelf: { xs: 'flex-start', md: 'center' },
+              '&:hover': { bgcolor: sf.semolina },
+            }}
+          >
+            Voir le catalogue
+          </Button>
+        </Box>
+
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: {
+              xs: 'minmax(0,1fr)',
+              sm: 'repeat(2, minmax(0,1fr))',
+              md: '1.4fr 1fr 1.2fr',
+            },
+            gap: { xs: 4, md: 6 },
+          }}
+        >
+          <Box>
+            <BrandLogo name={b.name} size={48} tone="light" showTagline wrap />
+            <Typography
+              variant="body2"
+              sx={{ mt: 2, mb: 2.5, color: pub.footerMuted, maxWidth: 380 }}
+            >
               {b.description ||
                 'Pâtisserie artisanale faite maison, sur commande. Découvrez nos créations et commandez en quelques clics.'}
             </Typography>
             {socials.length > 0 && (
-              <Box sx={{ display: 'flex', gap: 0.5 }}>
+              <Box sx={{ display: 'flex', gap: 1 }}>
                 {socials.map((s) => (
                   <IconButton
                     key={s.label}
@@ -76,77 +146,98 @@ const Footer = () => {
                     target="_blank"
                     rel="noopener"
                     aria-label={`${b.name} sur ${s.label}`}
-                    sx={{ color: pub.footerText }}
+                    sx={{
+                      color: pub.footerText,
+                      border: '1px solid rgba(251,244,230,0.3)',
+                      transition: `background-color 250ms ${sf.ease}, color 250ms ${sf.ease}`,
+                      '&:hover': { bgcolor: sf.cream, color: sf.chocolate },
+                    }}
                   >
                     {s.icon}
                   </IconButton>
                 ))}
               </Box>
             )}
-          </Grid>
+          </Box>
 
-          <Grid item xs={12} sm={6} md={3}>
-            <Typography component="h2" sx={{ mb: 1.5, fontWeight: 700, fontSize: '1.05rem' }}>
-              Liens rapides
+          <Box component="nav" aria-label="Pied de page">
+            <Typography component="h2" sx={heading}>
+              Le site
             </Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              <Link component={RouterLink} to="/" color="inherit" underline="hover">
-                Accueil
-              </Link>
-              <Link component={RouterLink} to="/catalogue" color="inherit" underline="hover">
-                Catalogue
-              </Link>
-              {/* Accès gestion : connexion si besoin, sinon tableau de bord */}
+            <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1.1 }}>
+              {NAV_ITEMS.map((item) => (
+                <li key={item.path}>
+                  <Link component={RouterLink} to={item.path} color="inherit" underline="hover">
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </Box>
+          </Box>
+
+          <Box>
+            <Typography component="h2" sx={heading}>
+              Contact
+            </Typography>
+            <Box sx={{ display: 'grid', gap: 1.1 }}>
+              {contacts.map((c) => (
+                <Box key={c.text} sx={{ display: 'flex', alignItems: 'center', gap: 1.1 }}>
+                  <Box sx={{ color: sf.honey, display: 'flex' }}>{c.icon}</Box>
+                  {c.href ? (
+                    <Link
+                      href={c.href}
+                      color="inherit"
+                      underline="hover"
+                      {...(c.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {})}
+                    >
+                      {c.text}
+                    </Link>
+                  ) : (
+                    <Typography variant="body2">{c.text}</Typography>
+                  )}
+                </Box>
+              ))}
               <Link
-                href="/admin"
-                rel="nofollow"
+                component={RouterLink}
+                to="/contact"
                 color="inherit"
                 underline="hover"
-                sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+                sx={{ fontWeight: 700 }}
               >
-                <LockOutlined sx={{ fontSize: 16 }} /> Espace de gestion
+                {contacts.length ? 'Toutes les façons de nous joindre' : 'Nous contacter'}
               </Link>
             </Box>
-          </Grid>
-
-          {contacts.length > 0 && (
-            <Grid item xs={12} sm={6} md={4}>
-              <Typography component="h2" sx={{ mb: 1.5, fontWeight: 700, fontSize: '1.05rem' }}>
-                Contact
-              </Typography>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                {contacts.map((c) => (
-                  <Box key={c.text} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    {c.icon}
-                    {c.href ? (
-                      <Link
-                        href={c.href}
-                        color="inherit"
-                        underline="hover"
-                        {...(c.href.startsWith('http')
-                          ? { target: '_blank', rel: 'noopener' }
-                          : {})}
-                      >
-                        {c.text}
-                      </Link>
-                    ) : (
-                      <Typography variant="body2">{c.text}</Typography>
-                    )}
-                  </Box>
-                ))}
-              </Box>
-            </Grid>
-          )}
-        </Grid>
+          </Box>
+        </Box>
 
         <Box
-          sx={{ borderTop: '1px solid rgba(251,241,230,0.25)', mt: 3, pt: 3, textAlign: 'center' }}
+          sx={{
+            borderTop: '1px solid rgba(251,244,230,0.16)',
+            mt: { xs: 5, md: 7 },
+            pt: 3,
+            display: 'flex',
+            flexDirection: { xs: 'column', sm: 'row' },
+            justifyContent: 'space-between',
+            alignItems: { sm: 'center' },
+            gap: 1.5,
+          }}
         >
           <Typography variant="body2" sx={{ color: pub.footerMuted }}>
             © {new Date().getFullYear()} {b.name}. Tous droits réservés.
           </Typography>
+          {/* Accès gestion : connexion si besoin, sinon tableau de bord */}
+          <Link
+            href="/admin"
+            rel="nofollow"
+            color="inherit"
+            underline="hover"
+            variant="body2"
+            sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: pub.footerMuted }}
+          >
+            <LockOutlined sx={{ fontSize: 16 }} /> Espace de gestion
+          </Link>
         </Box>
-      </Container>
+      </Page>
     </Box>
   );
 };

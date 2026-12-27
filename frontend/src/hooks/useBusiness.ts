@@ -18,6 +18,8 @@ export interface BusinessProfile {
   facebookUrl: string;
   instagramUrl: string;
   tiktokUrl: string;
+  story: string;
+  heroImage: string;
 }
 
 export const DEFAULT_PROFILE: BusinessProfile = {
@@ -33,19 +35,39 @@ export const DEFAULT_PROFILE: BusinessProfile = {
   facebookUrl: '',
   instagramUrl: '',
   tiktokUrl: '',
+  story: '',
+  heroImage: '',
 };
 
-let cache: Promise<BusinessProfile> | null = null;
+let cache: Promise<{ profile: BusinessProfile; contactForm: boolean }> | null = null;
 
-export const loadBusiness = (force = false) => {
+const loadAll = (force = false) => {
   if (!cache || force) {
     cache = api
       .get('/business')
-      .then((r) => ({ ...DEFAULT_PROFILE, ...(r.data.data?.profile || {}) }))
-      .catch(() => DEFAULT_PROFILE);
+      .then((r) => ({
+        profile: { ...DEFAULT_PROFILE, ...(r.data.data?.profile || {}) },
+        contactForm: r.data.data?.contactForm === true,
+      }))
+      .catch(() => ({ profile: DEFAULT_PROFILE, contactForm: false }));
   }
   return cache;
 };
+
+export const loadBusiness = (force = false) => loadAll(force).then((r) => r.profile);
+
+/** Le formulaire de contact du site transmet-il les messages (Telegram configuré) ? */
+export function useContactForm() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadAll().then((r) => alive && setEnabled(r.contactForm));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return enabled;
+}
 
 export function useBusiness() {
   const [profile, setProfile] = useState<BusinessProfile>(DEFAULT_PROFILE);

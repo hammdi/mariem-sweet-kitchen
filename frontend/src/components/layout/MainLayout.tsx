@@ -1,17 +1,23 @@
+import { Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
+import { StorefrontScope } from '../../storefront/theme';
 
-const MainLayout = () => {
-  return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Header />
-      <main className="flex-1">
+/** Site client : en-tête, page, pied de page, aux couleurs de la marque. */
+const MainLayout = () => (
+  <StorefrontScope>
+    <a href="#contenu" className="sf-skip">
+      Aller au contenu
+    </a>
+    <Header />
+    <main id="contenu" tabIndex={-1} style={{ flex: 1, outline: 'none' }}>
+      <Suspense fallback={<div style={{ minHeight: '100vh' }} />}>
         <Outlet />
-      </main>
-      <Footer />
-    </div>
-  );
-};
+      </Suspense>
+    </main>
+    <Footer />
+  </StorefrontScope>
+);
 
 export default MainLayout;

@@ -21,6 +21,7 @@ const defaultProfile = (): PublicProfile => {
 import { findCatalogItem, listCatalog } from '../services/catalogService';
 import {
   cataloguePage,
+  editorialPage,
   esc,
   homePage,
   notFoundPage,
@@ -92,6 +93,9 @@ seoRouter.get(
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
       url(`${site}/`, day(latest)),
       url(`${site}/catalogue`, day(latest)),
+      url(`${site}/notre-histoire`),
+      url(`${site}/savoir-faire`),
+      url(`${site}/contact`),
       ...recipes.map((r) =>
         url(
           `${site}/catalogue/${r.slug}`,
@@ -170,6 +174,8 @@ export function spaHandler(distDir: string) {
         return res.redirect(301, `/catalogue/${found.item.slug}`);
       }
       meta = found ? productPage(ctx, found.item) : notFoundPage(ctx);
+    } else if (p === '/notre-histoire' || p === '/savoir-faire' || p === '/contact') {
+      meta = editorialPage(ctx, p.slice(1) as 'notre-histoire' | 'savoir-faire' | 'contact');
     } else if (/^\/(admin|auth)(\/|$)/.test(p)) {
       meta = privatePage(ctx);
     } else {

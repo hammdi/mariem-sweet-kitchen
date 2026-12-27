@@ -53,6 +53,9 @@ import AiAssistant from '../admin/AiAssistant';
 import { ThemeModeProvider, useThemeMode } from '../../theme/ThemeModeContext';
 import { color, font, layout, motion, radius, shadow } from '../../theme/tokens';
 import Illustration from '../illustrations/Pastry';
+import { BRAND } from '../../brand/brand';
+import { displayName } from '../../brand/BrandLogo';
+import { useBusiness } from '../../hooks/useBusiness';
 import { formatDT } from '../../utils/format';
 import TopbarKpis from './TopbarKpis';
 import PasswordGuard, { openChangePassword } from '../admin/PasswordGuard';
@@ -77,38 +80,38 @@ export default function AdminLayout() {
   );
 }
 
+/** Logo de l'admin : symbole du kit de marque + nom du commerce (Paramètres → Commerce). */
 function Brand({ compact = false }: { compact?: boolean }) {
+  const { name } = useBusiness();
+  const words = displayName(name).split(' ');
+  const lines = words.length > 1 ? [words[0], words.slice(1).join(' ')] : words;
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-      <Illustration name="chefHat" sx={{ width: compact ? 36 : 56, height: compact ? 36 : 56 }} />
+      <Box
+        component="img"
+        src={compact ? BRAND.assets.icon : BRAND.assets.symbol}
+        alt=""
+        sx={{ width: compact ? 34 : 50, height: compact ? 34 : 50, flexShrink: 0 }}
+      />
       <Box sx={{ minWidth: 0 }}>
-        <Typography
-          sx={{
-            fontFamily: font.brand,
-            fontWeight: 700,
-            color: color.primary,
-            lineHeight: 1.05,
-            fontSize: compact ? '1rem' : '1.22rem',
-          }}
-        >
-          Mariem&apos;s
-        </Typography>
-        <Typography
-          sx={{
-            fontFamily: font.brand,
-            fontWeight: 700,
-            color: color.primary,
-            lineHeight: 1.05,
-            fontSize: compact ? '1rem' : '1.22rem',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Sweet Kitchen
-        </Typography>
+        {lines.map((l) => (
+          <Typography
+            key={l}
+            sx={{
+              fontFamily: BRAND.fonts.display,
+              fontWeight: 400,
+              color: color.ink,
+              lineHeight: 1.08,
+              fontSize: compact ? '1.05rem' : '1.3rem',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {l}
+          </Typography>
+        ))}
       </Box>
-      {!compact && (
-        <Illustration name="wheat" sx={{ width: 20, height: 34, ml: -0.75, mt: -1.5 }} />
-      )}
     </Box>
   );
 }

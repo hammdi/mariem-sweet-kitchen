@@ -14,6 +14,9 @@ import NotFoundPage from './pages/NotFoundPage';
 import { theme } from './theme/theme';
 
 // Espace admin et connexion chargés à la demande : le site client reste léger
+const StoryPage = lazy(() => import('./pages/StoryPage'));
+const CraftPage = lazy(() => import('./pages/CraftPage'));
+const ContactPage = lazy(() => import('./pages/ContactPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DashboardPage = lazy(() => import('./pages/admin/DashboardPage'));
 const AdminRecipesPage = lazy(() => import('./pages/admin/RecipesPage'));
@@ -47,6 +50,10 @@ function App() {
             <Route index element={<HomePage />} />
             <Route path="catalogue" element={<RecipesPage />} />
             <Route path="catalogue/:slug" element={<RecipeDetailPage />} />
+            <Route path="notre-histoire" element={<StoryPage />} />
+            <Route path="savoir-faire" element={<CraftPage />} />
+            <Route path="contact" element={<ContactPage />} />
+            <Route path="*" element={<NotFoundPage />} />
             {/* anciennes adresses */}
             <Route path="recipes" element={<Navigate to="/catalogue" replace />} />
             <Route path="recipes/:slug" element={<RecipeDetailPage />} />
@@ -92,7 +99,6 @@ function App() {
           </Route>
 
           {/* 404 */}
-          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
     </ThemeProvider>

@@ -33,5 +33,6 @@ export const BRAND = {
     compact: '/brand/logo-compact.svg',
     favicon: '/brand/favicon.svg',
     share: '/brand/og-default.jpg',
+    pattern: '/brand/pattern.svg', // motif du kit (losanges et amandes), répétable
   },
 } as const;

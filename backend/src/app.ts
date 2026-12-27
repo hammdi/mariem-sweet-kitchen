@@ -19,6 +19,7 @@ import authRoutes from './routes/auth';
 import recipeRoutes from './routes/recipes';
 import catalogRoutes from './routes/catalog';
 import businessRoutes from './routes/business';
+import contactRoutes from './routes/contact';
 import finishedStockRoutes from './routes/finishedStock';
 import ingredientRoutes from './routes/ingredients';
 import orderRoutes from './routes/orders';
@@ -120,6 +121,7 @@ app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/recipes', recipeRoutes);
 app.use('/api/catalog', catalogRoutes); // vitrine publique, sans composition
 app.use('/api/business', businessRoutes); // identité publique du commerce
+app.use('/api/contact', contactRoutes); // formulaire de contact → Telegram
 app.use('/api/finished-stock', finishedStockRoutes); // portions déjà prêtes (admin)
 // ingredientPriceRoutes avant ingredientRoutes : '/price-summary' ne doit pas etre pris pour un '/:id'
 app.use('/api/ingredients', ingredientPriceRoutes);

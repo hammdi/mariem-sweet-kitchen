@@ -20,6 +20,8 @@ export interface IBusinessProfile extends Document {
   facebookUrl: string;
   instagramUrl: string;
   tiktokUrl: string;
+  story: string; // « Notre histoire » : texte écrit par l'atelier (vide = rien d'inventé)
+  heroImage: string; // photo d'accueil : /api/files/<id> (envoyée depuis l'admin)
   updatedAt: Date;
 }
 
@@ -42,6 +44,8 @@ const businessProfileSchema = new Schema<IBusinessProfile>(
     facebookUrl: str(300),
     instagramUrl: str(300),
     tiktokUrl: str(300),
+    story: str(4000),
+    heroImage: str(300),
   },
   { timestamps: true }
 );
@@ -64,15 +68,21 @@ export const PUBLIC_PROFILE_FIELDS = [
   'facebookUrl',
   'instagramUrl',
   'tiktokUrl',
+  'story',
+  'heroImage',
 ] as const;
 export type PublicProfile = Record<(typeof PUBLIC_PROFILE_FIELDS)[number], string>;
 
 /** Fiche actuelle (valeurs par défaut si jamais enregistrée : nom seul). */
 export async function getPublicProfile(): Promise<PublicProfile> {
-  const doc = await BusinessProfile.findOne({ key: 'main' }).lean();
+  const doc = (await BusinessProfile.findOne({ key: 'main' }).lean()) as Record<
+    string,
+    unknown
+  > | null;
   const out = {} as PublicProfile;
   for (const f of PUBLIC_PROFILE_FIELDS) {
-    out[f] = ((doc as any)?.[f] as string) || (f === 'name' ? DEFAULT_BUSINESS_NAME : '');
+    const value = doc?.[f];
+    out[f] = (typeof value === 'string' && value) || (f === 'name' ? DEFAULT_BUSINESS_NAME : '');
   }
   return out;
 }

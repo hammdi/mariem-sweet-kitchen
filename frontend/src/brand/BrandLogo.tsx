@@ -15,6 +15,8 @@ export default function BrandLogo({
   showName = true,
   showTagline = false,
   hideNameOnMobile = false,
+  mobileSize,
+  wrap = false,
 }: {
   name: string;
   size?: number;
@@ -22,16 +24,21 @@ export default function BrandLogo({
   showName?: boolean;
   showTagline?: boolean;
   hideNameOnMobile?: boolean;
+  mobileSize?: number; // taille sur téléphone (< 600 px) ; accroche masquée
+  wrap?: boolean; // nom sur plusieurs lignes au besoin (pied de page) au lieu de « … »
 }) {
+  const m = mobileSize ?? size;
+  const rs = (k: number) => ({ xs: m * k, sm: size * k });
   const ink = tone === 'light' ? BRAND.palette.cream : BRAND.palette.chocolate;
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, minWidth: 0 }}>
-      <img
+      <Box
+        component="img"
         src={tone === 'light' ? BRAND.assets.iconLight : BRAND.assets.icon}
         alt=""
         width={size}
         height={size}
-        style={{ flexShrink: 0 }}
+        sx={{ flexShrink: 0, width: rs(1), height: rs(1) }}
       />
       {showName && (
         <Box
@@ -43,12 +50,12 @@ export default function BrandLogo({
               display: 'block',
               fontFamily: BRAND.fonts.display,
               fontWeight: 400,
-              fontSize: size * 0.56,
+              fontSize: rs(0.56),
               lineHeight: 1.1,
               color: ink,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
+              ...(wrap
+                ? { overflowWrap: 'break-word' }
+                : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }),
             }}
           >
             {displayName(name)}
@@ -57,7 +64,7 @@ export default function BrandLogo({
             <Typography
               component="span"
               sx={{
-                display: 'block',
+                display: mobileSize ? { xs: 'none', sm: 'block' } : 'block',
                 mt: 0.25,
                 fontSize: Math.max(10, size * 0.24),
                 fontFamily: BRAND.fonts.body,

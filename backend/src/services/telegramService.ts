@@ -8,6 +8,32 @@ export class TelegramService {
     return !!(BOT_TOKEN && CHAT_ID);
   }
 
+  static isEnabled(): boolean {
+    return this.enabled();
+  }
+
+  /** Envoie un message et dit s'il est bien parti (formulaire de contact). */
+  static async sendChecked(text: string): Promise<boolean> {
+    if (!this.enabled()) {
+      return false;
+    }
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: CHAT_ID, text, parse_mode: 'HTML' }),
+        signal: AbortSignal.timeout(10_000), // Telegram muet : le visiteur n'attend pas indéfiniment
+      });
+      if (!res.ok) {
+        logger.error(`Telegram API error: ${res.status}`);
+      }
+      return res.ok;
+    } catch (err) {
+      logger.error('Telegram send failed:', err);
+      return false;
+    }
+  }
+
   /**
    * Envoie un message Telegram (non-bloquant, ne lance jamais d'erreur)
    */

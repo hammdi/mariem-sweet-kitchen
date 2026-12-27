@@ -1,9 +1,12 @@
-import { Button, Container, Typography, Box } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
-import { Home, ArrowBack, Cake } from '@mui/icons-material';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Box, Button, Typography } from '@mui/material';
+import { ArrowBack, ArrowForward } from '@mui/icons-material';
 import { useSeo } from '../hooks/useSeo';
-import { motion } from 'framer-motion';
+import { BRAND } from '../brand/brand';
+import { displaySx, overlineSx, sf } from '../storefront/theme';
+import { BrandPattern, Page } from '../storefront/ui';
 
+/** Page introuvable (le serveur renvoie aussi le code 404). */
 const NotFoundPage = () => {
   const navigate = useNavigate();
   useSeo({
@@ -12,85 +15,57 @@ const NotFoundPage = () => {
     canonicalPath: null,
     noindex: true,
   });
-
   return (
-    <Container maxWidth="sm" sx={{ py: 8 }}>
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
+    <Box
+      sx={{
+        position: 'relative',
+        overflow: 'hidden',
+        bgcolor: sf.semolina,
+        py: { xs: 10, md: 14 },
+      }}
+    >
+      <BrandPattern opacity={0.08} />
+      <Page
+        sx={{
+          position: 'relative',
+          textAlign: 'center',
+          animation: `sf-rise 900ms ${sf.ease} both`,
+        }}
       >
-        <Box sx={{ textAlign: 'center' }}>
-          <Typography
-            variant="h1"
-            component="h1"
-            sx={{
-              fontFamily: 'Playfair Display',
-              fontWeight: 700,
-              fontSize: { xs: '3rem', sm: '4rem', md: '6rem' },
-              color: 'primary.main',
-              mb: 2,
-            }}
+        <Box component="img" src={BRAND.assets.symbol} alt="" width={88} height={88} />
+        <Typography component="p" sx={{ ...overlineSx, mt: 3 }}>
+          Erreur 404
+        </Typography>
+        <Typography
+          component="h1"
+          sx={{ ...displaySx, fontSize: { xs: '2.6rem', md: '3.8rem' }, mt: 1.5 }}
+        >
+          Cette page n’existe pas
+        </Typography>
+        <Typography sx={{ color: sf.inkSoft, mt: 2, maxWidth: 520, mx: 'auto' }}>
+          Elle a peut-être été déplacée. Nos créations, elles, sont toujours au catalogue.
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'center', flexWrap: 'wrap', mt: 4 }}>
+          <Button
+            component={RouterLink}
+            to="/catalogue"
+            variant="contained"
+            size="large"
+            endIcon={<ArrowForward />}
           >
-            404
-          </Typography>
-
-          <Typography
-            variant="h4"
-            component="h2"
-            sx={{
-              fontFamily: 'Playfair Display',
-              fontWeight: 600,
-              color: 'text.primary',
-              mb: 2,
-            }}
+            Voir le catalogue
+          </Button>
+          <Button
+            variant="outlined"
+            size="large"
+            startIcon={<ArrowBack />}
+            onClick={() => navigate(-1)}
           >
-            Page non trouvée
-          </Typography>
-
-          <Typography
-            variant="body1"
-            sx={{
-              color: 'text.secondary',
-              mb: 4,
-              fontSize: '1.1rem',
-            }}
-          >
-            Désolé, la page que vous recherchez n'existe pas ou a été déplacée.
-          </Typography>
-
-          <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <Button
-              variant="contained"
-              size="large"
-              startIcon={<Home />}
-              onClick={() => navigate('/')}
-            >
-              Retour à l'accueil
-            </Button>
-
-            <Button
-              variant="contained"
-              color="secondary"
-              size="large"
-              startIcon={<Cake />}
-              onClick={() => navigate('/catalogue')}
-            >
-              Voir le catalogue
-            </Button>
-
-            <Button
-              variant="outlined"
-              size="large"
-              startIcon={<ArrowBack />}
-              onClick={() => navigate(-1)}
-            >
-              Page précédente
-            </Button>
-          </Box>
+            Page précédente
+          </Button>
         </Box>
-      </motion.div>
-    </Container>
+      </Page>
+    </Box>
   );
 };
 

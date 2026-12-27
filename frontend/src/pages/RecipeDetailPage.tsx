@@ -7,7 +7,6 @@ import {
   Button,
   ButtonBase,
   Card,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
@@ -22,8 +21,12 @@ import {
 import { Add, CheckCircle, Remove, Schedule, ShoppingBag, WhatsApp } from '@mui/icons-material';
 import api from '../services/api';
 import OrderDatePicker from '../components/common/OrderDatePicker';
-import Slideshow from '../components/catalog/Slideshow';
-import CatalogCard, { CatalogPhoto } from '../components/catalog/CatalogCard';
+import CatalogCard from '../components/catalog/CatalogCard';
+import Gallery from '../storefront/Gallery';
+import Reveal from '../storefront/Reveal';
+import { categoryLabel } from '../storefront/content';
+import { displaySx, overlineSx, sf } from '../storefront/theme';
+import { Page, SentCheck } from '../storefront/ui';
 import { useCatalog } from '../components/catalog/useCatalog';
 import {
   CatalogItem,
@@ -45,7 +48,7 @@ import {
 import { pub } from '../components/catalog/publicTheme';
 import { useBusiness } from '../hooks/useBusiness';
 import { useSeo } from '../hooks/useSeo';
-import { color, font, radius } from '../theme/tokens';
+import { color, radius } from '../theme/tokens';
 
 const qtyLabel = (unit: 'whole' | 'portion' | 'piece', q: number) =>
   unit === 'whole' ? `× ${q}` : `${q} ${q > 1 ? UNIT_LABELS[unit].many : UNIT_LABELS[unit].one}`;
@@ -241,7 +244,7 @@ const RecipeDetailPage = () => {
     return (
       // Hauteur d'écran pendant le chargement : le pied de page reste hors de la vue
       // et ne « saute » pas quand la fiche arrive (CLS).
-      <Container maxWidth="lg" sx={{ py: 4, minHeight: '100vh' }}>
+      <Page sx={{ py: 4, minHeight: '100vh' }}>
         <Skeleton variant="text" width={180} />
         <Box
           sx={{
@@ -251,14 +254,14 @@ const RecipeDetailPage = () => {
             mt: 2,
           }}
         >
-          <Skeleton variant="rounded" sx={{ height: { xs: 320, md: 520 }, borderRadius: 4 }} />
+          <Skeleton variant="rounded" sx={{ height: { xs: 360, md: 600 }, borderRadius: '28px' }} />
           <Box>
             <Skeleton variant="text" height={60} />
             <Skeleton variant="text" />
             <Skeleton variant="rounded" height={140} sx={{ mt: 2 }} />
           </Box>
         </Box>
-      </Container>
+      </Page>
     );
   }
 
@@ -309,9 +312,12 @@ const RecipeDetailPage = () => {
   };
 
   return (
-    <Box sx={{ bgcolor: color.bg }}>
-      <Container maxWidth="lg" sx={{ py: { xs: 2.5, md: 4 } }}>
-        <Breadcrumbs aria-label="Fil d’Ariane" sx={{ mb: 2, fontSize: '0.9rem' }}>
+    <Box>
+      <Page sx={{ py: { xs: 2.5, md: 4 } }}>
+        <Breadcrumbs
+          aria-label="Fil d’Ariane"
+          sx={{ mb: { xs: 2, md: 3 }, fontSize: '0.95rem', color: sf.inkMuted }}
+        >
           <Link component={RouterLink} to="/" underline="hover" color="inherit">
             Accueil
           </Link>
@@ -326,62 +332,32 @@ const RecipeDetailPage = () => {
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 7fr) minmax(0, 5fr)' },
-            gap: { xs: 3, md: 5 },
+            gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 6fr) minmax(0, 5fr)' },
+            gap: { xs: 3.5, md: 7 },
             alignItems: 'start',
           }}
         >
           {/* Photos */}
-          <Box
-            sx={{
-              borderRadius: `${radius.xl}px`,
-              overflow: 'hidden',
-              position: { md: 'sticky' },
-              top: { md: 88 },
-            }}
-          >
-            {item.images.length > 0 ? (
-              <Slideshow
-                label={`Photos de ${item.name}`}
-                height={{ xs: 340, sm: 440, md: 540 }}
-                interval={3800}
-                slides={item.images.map((src, i) => (
-                  <CatalogPhoto
-                    key={src}
-                    src={src}
-                    alt={`${item.name} — photo ${i + 1} sur ${item.images.length}`}
-                    priority={i === 0}
-                  />
-                ))}
-              />
-            ) : (
-              <Box sx={{ height: { xs: 300, md: 480 } }}>
-                <CatalogPhoto alt={item.name} />
-              </Box>
-            )}
+          <Box sx={{ position: { md: 'sticky' }, top: { md: 104 } }}>
+            <Gallery images={item.images} name={item.name} />
           </Box>
 
           {/* Présentation et commande */}
           <Box>
             {item.categories.length > 0 && (
-              <Typography variant="overline" sx={{ color: pub.accent }}>
-                {item.categories.join(' · ')}
+              <Typography component="p" sx={{ ...overlineSx, mb: 1 }}>
+                {item.categories.map(categoryLabel).join(' · ')}
               </Typography>
             )}
             <Typography
               component="h1"
-              sx={{
-                fontFamily: font.brand,
-                fontWeight: 700,
-                fontSize: { xs: '2.2rem', md: '2.8rem' },
-                lineHeight: 1.1,
-              }}
+              sx={{ ...displaySx, m: 0, fontSize: { xs: '2.6rem', md: '3.4rem' } }}
             >
               {item.name}
             </Typography>
             {format && format.unitPrice !== null && (
               <Typography
-                sx={{ mt: 1, fontSize: '1.6rem', fontWeight: 800, color: pub.accent }}
+                sx={{ mt: 1.5, fontSize: '1.7rem', fontWeight: 700, color: sf.terracottaDark }}
                 data-testid="unit-price"
               >
                 {priceWithUnit(format.unitPrice, format.unit)}
@@ -394,12 +370,12 @@ const RecipeDetailPage = () => {
               </Typography>
             )}
             {item.summary && (
-              <Typography sx={{ mt: 1.5, fontSize: '1.08rem', color: color.ink }}>
+              <Typography sx={{ mt: 2, fontSize: '1.2rem', color: sf.ink }}>
                 {item.summary}
               </Typography>
             )}
             {item.description && item.description !== item.summary && (
-              <Typography sx={{ mt: 1.5, color: color.inkSoft, lineHeight: 1.7 }}>
+              <Typography sx={{ mt: 1.5, color: sf.inkSoft, lineHeight: 1.75 }}>
                 {item.description}
               </Typography>
             )}
@@ -415,7 +391,7 @@ const RecipeDetailPage = () => {
                     key={r}
                     sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}
                   >
-                    <CheckCircle sx={{ fontSize: 20, color: color.successDark, mt: '2px' }} />
+                    <CheckCircle sx={{ fontSize: 20, color: sf.terracotta, mt: '3px' }} />
                     <Typography>{r}</Typography>
                   </Box>
                 ))}
@@ -423,10 +399,7 @@ const RecipeDetailPage = () => {
             )}
 
             {/* Formats */}
-            <Typography
-              component="h2"
-              sx={{ fontWeight: 700, fontSize: '1.05rem', mt: 3, mb: 1.25 }}
-            >
+            <Typography component="h2" sx={{ ...overlineSx, color: sf.ink, mt: 4, mb: 1.5 }}>
               {formats.length > 1 ? 'Choisissez le format' : 'Format'}
             </Typography>
             <Box sx={{ display: 'grid', gap: 1.25 }} role="radiogroup" aria-label="Format">
@@ -445,10 +418,12 @@ const RecipeDetailPage = () => {
                       gap: 2,
                       p: 1.75,
                       textAlign: 'left',
-                      borderRadius: `${radius.lg}px`,
-                      border: `2px solid ${active ? color.primary : color.borderStrong}`,
-                      bgcolor: active ? color.primarySoft : color.surface,
-                      transition: 'border-color 200ms ease, background-color 200ms ease',
+                      borderRadius: '18px',
+                      border: `2px solid ${active ? sf.terracotta : sf.line}`,
+                      bgcolor: active ? '#F8EBDD' : sf.paper,
+                      transition: `border-color 250ms ${sf.ease}, background-color 250ms ${sf.ease}, transform 250ms ${sf.ease}`,
+                      '&:hover': { borderColor: active ? sf.terracotta : sf.lineStrong },
+                      '&.Mui-focusVisible': { outline: `3px solid ${sf.honey}`, outlineOffset: 2 },
                     }}
                   >
                     <Box>
@@ -474,7 +449,10 @@ const RecipeDetailPage = () => {
             </Box>
 
             {format && (
-              <Card sx={{ p: { xs: 2, md: 2.5 }, mt: 2.5 }} data-testid="order-card">
+              <Card
+                sx={{ p: { xs: 2.25, md: 3 }, mt: 3, borderRadius: '24px' }}
+                data-testid="order-card"
+              >
                 {/* Quantité et total */}
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
                   <Typography component="label" htmlFor="qty" sx={{ fontWeight: 700, flex: 1 }}>
@@ -532,9 +510,9 @@ const RecipeDetailPage = () => {
                   <Box
                     sx={{
                       mt: 2,
-                      p: 1.5,
-                      borderRadius: `${radius.md}px`,
-                      bgcolor: color.primarySoft,
+                      p: 2,
+                      borderRadius: '16px',
+                      bgcolor: sf.semolina,
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'baseline',
@@ -567,7 +545,16 @@ const RecipeDetailPage = () => {
                           {formatPrice(qp.normalTotal)}
                         </Typography>
                       )}
-                      <Typography sx={{ fontWeight: 800, fontSize: '1.4rem', color: pub.accent }}>
+                      <Typography
+                        key={total}
+                        aria-live="polite"
+                        sx={{
+                          fontWeight: 700,
+                          fontSize: '1.6rem',
+                          color: sf.terracottaDark,
+                          animation: `sf-pop 380ms ${sf.ease}`,
+                        }}
+                      >
                         {formatPrice(total)}
                       </Typography>
                     </Box>
@@ -638,14 +625,81 @@ const RecipeDetailPage = () => {
                 </Typography>
               </Card>
             )}
+
+            {/* Détails de la taille choisie */}
+            {format && (
+              <Box component="section" aria-labelledby="details" sx={{ mt: 4 }}>
+                <Typography
+                  id="details"
+                  component="h2"
+                  sx={{ ...overlineSx, color: sf.ink, mb: 1 }}
+                >
+                  Détails
+                </Typography>
+                <Box
+                  component="dl"
+                  sx={{
+                    m: 0,
+                    display: 'grid',
+                    gridTemplateColumns: 'auto minmax(0,1fr)',
+                    columnGap: 0,
+                    '& dt': { pr: 3 },
+                  }}
+                >
+                  {[
+                    ['Taille', item.variants[format.variantIndex].sizeName],
+                    [
+                      format.unit === 'piece' ? 'Pièces' : 'Portions',
+                      String(
+                        format.unit === 'piece'
+                          ? item.variants[format.variantIndex].sale.unitsPerRecipe
+                          : item.variants[format.variantIndex].portions
+                      ),
+                    ],
+                    [
+                      'Poids',
+                      variantFacts(item.variants[format.variantIndex]).find((f) =>
+                        f.startsWith('≈')
+                      ) || '',
+                    ],
+                    ['Dimensions', item.variants[format.variantIndex].dimensions],
+                    ['Vente', item.variants[format.variantIndex].saleMode || format.title],
+                    ['Délai', lead || ''],
+                  ]
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => (
+                      <Box
+                        key={k}
+                        sx={{
+                          display: 'contents',
+                          '& > *': { py: 1.1, borderBottom: `1px solid ${sf.line}` },
+                        }}
+                      >
+                        <Typography component="dt" sx={{ color: sf.inkMuted }}>
+                          {k}
+                        </Typography>
+                        <Typography
+                          component="dd"
+                          sx={{ m: 0, fontWeight: 700, textAlign: 'right' }}
+                        >
+                          {v.replace(/^≈ /, '≈ ').replace(/^À commander /, '')}
+                        </Typography>
+                      </Box>
+                    ))}
+                </Box>
+              </Box>
+            )}
           </Box>
         </Box>
 
         {others.length > 0 && (
-          <Box component="section" sx={{ mt: { xs: 6, md: 9 } }}>
+          <Box component="section" sx={{ mt: { xs: 8, md: 12 }, mb: { xs: 4, md: 6 } }}>
+            <Typography component="p" sx={{ ...overlineSx, mb: 1 }}>
+              Dans la même veine
+            </Typography>
             <Typography
               component="h2"
-              sx={{ fontFamily: font.brand, fontWeight: 700, fontSize: '1.8rem', mb: 2.5 }}
+              sx={{ ...displaySx, fontSize: { xs: '2.1rem', md: '2.6rem' }, mb: 3.5 }}
             >
               Vous aimerez aussi
             </Typography>
@@ -660,13 +714,15 @@ const RecipeDetailPage = () => {
                 gap: 3,
               }}
             >
-              {others.map((o) => (
-                <CatalogCard key={o._id} item={o} />
+              {others.map((o, i) => (
+                <Reveal key={o._id} delay={i * 90}>
+                  <CatalogCard item={o} />
+                </Reveal>
               ))}
             </Box>
           </Box>
         )}
-      </Container>
+      </Page>
 
       {/* Commande */}
       <Dialog
@@ -677,11 +733,12 @@ const RecipeDetailPage = () => {
         scroll="body"
       >
         {done ? (
-          <DialogContent sx={{ textAlign: 'center', py: 5 }}>
-            <Box sx={{ fontSize: 56 }} aria-hidden>
-              🎉
-            </Box>
-            <Typography sx={{ fontFamily: font.brand, fontWeight: 700, fontSize: '1.6rem', mt: 1 }}>
+          <DialogContent
+            role="status"
+            sx={{ textAlign: 'center', py: 5, animation: `sf-pop 500ms ${sf.ease}` }}
+          >
+            <SentCheck />
+            <Typography sx={{ ...displaySx, fontSize: '2rem', mt: 1.5 }}>
               Merci {form.clientName.split(' ')[0]} !
             </Typography>
             <Typography sx={{ color: color.inkSoft, mt: 1 }}>
@@ -694,7 +751,9 @@ const RecipeDetailPage = () => {
           </DialogContent>
         ) : (
           <>
-            <DialogTitle>Commander {item.name}</DialogTitle>
+            <DialogTitle sx={{ ...displaySx, fontSize: '1.9rem', pb: 1 }}>
+              Commander {item.name}
+            </DialogTitle>
             <DialogContent>
               {format && (
                 <Box
@@ -716,13 +775,14 @@ const RecipeDetailPage = () => {
                   )}
                   {form.requestedDate && (
                     <Typography variant="body2" sx={{ mt: 0.5 }}>
-                      📅{' '}
-                      {new Date(form.requestedDate).toLocaleString('fr-TN', {
+                      📅 {/* fr-TN donne « 10:00 AM » dans certains navigateurs : format 24 h */}
+                      {new Date(form.requestedDate).toLocaleString('fr-FR', {
                         weekday: 'long',
                         day: '2-digit',
                         month: 'long',
                         hour: '2-digit',
                         minute: '2-digit',
+                        hourCycle: 'h23',
                       })}
                     </Typography>
                   )}

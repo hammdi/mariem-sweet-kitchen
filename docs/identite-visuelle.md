@@ -23,16 +23,17 @@ pas versionné ; les fichiers utiles au site sont copiés dans `frontend/public/
 
 ## Fichiers (`frontend/public/brand/`)
 
-| Fichier                                                                  | Origine     | Contenu                                             |
-| ------------------------------------------------------------------------ | ----------- | --------------------------------------------------- |
-| `symbol.svg`, `symbol-light.svg`                                         | kit (copie) | symbole complet, fond clair / fond sombre           |
-| `logo-icon.svg`, `logo-icon-light.svg`, `favicon.svg`                    | kit (copie) | symbole sans filets (petites tailles)               |
-| `instagram-profile.png`, `facebook-profile.png`                          | kit (copie) | photos de profil 1080 × 1080, sans nom              |
-| `logo-horizontal.svg/.png`, `logo-compact.svg/.png`                      | générés     | logo avec nom (PNG transparents)                    |
-| `logo-icon-512.png`                                                      | généré      | symbole seul, PNG transparent                       |
-| `favicon-32.png`, `icon-192.png`, `logo-512.png`, `apple-touch-icon.png` | générés     | icônes navigateur, téléphone, Google                |
-| `og-default.jpg`                                                         | généré      | aperçu de partage 1200 × 630                        |
-| `facebook-cover.jpg`                                                     | généré      | couverture 1640 × 624 (texte dans la zone centrale) |
+| Fichier                                                                  | Origine     | Contenu                                                                        |
+| ------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------------------------ |
+| `symbol.svg`, `symbol-light.svg`                                         | kit (copie) | symbole complet, fond clair / fond sombre                                      |
+| `logo-icon.svg`, `logo-icon-light.svg`, `favicon.svg`                    | kit (copie) | symbole sans filets (petites tailles)                                          |
+| `instagram-profile.png`, `facebook-profile.png`                          | kit (copie) | photos de profil 1080 × 1080, sans nom                                         |
+| `logo-horizontal.svg/.png`, `logo-compact.svg/.png`                      | générés     | logo avec nom (PNG transparents)                                               |
+| `logo-icon-512.png`                                                      | généré      | symbole seul, PNG transparent                                                  |
+| `favicon-32.png`, `icon-192.png`, `logo-512.png`, `apple-touch-icon.png` | générés     | icônes navigateur, téléphone, Google                                           |
+| `og-default.jpg`                                                         | généré      | aperçu de partage 1200 × 630                                                   |
+| `facebook-cover.jpg`                                                     | généré      | couverture 1640 × 624 (texte dans la zone centrale)                            |
+| `pattern.svg`                                                            | recréé      | motif losanges et amandes (planche d'impression du kit), bandes du site client |
 
 Le kit contient aussi des publications, stories et couvertures de « highlights » Instagram,
 à utiliser directement depuis le dossier du kit.
@@ -47,6 +48,27 @@ Le kit contient aussi des publications, stories et couvertures de « highlights 
 Changer de logo = remplacer les fichiers en gardant leurs noms. Le nom affiché sur le site
 vient de **Paramètres → Commerce → Fiche publique du commerce** : il change partout sans
 toucher au code.
+
+## Site client (vitrine)
+
+- Le thème de la vitrine est dans [`frontend/src/storefront/theme.tsx`](../frontend/src/storefront/theme.tsx)
+  (`StorefrontScope`) : couleurs et polices du kit, toujours en clair, sans toucher au thème de l'admin.
+- Textes communs (histoire par défaut, savoir-faire, étapes de commande, questions) :
+  [`frontend/src/storefront/content.ts`](../frontend/src/storefront/content.ts), à garder identiques à
+  [`backend/src/config/publicPages.ts`](../backend/src/config/publicPages.ts) (version lue par Google).
+- **Photo d'ouverture par défaut** (`frontend/public/images/hero/`) : photo d'illustration
+  « Cozy Artisan Bakery Interior with Fresh Bread Display » de Việt Anh Nguyễn
+  ([Pexels, photo 39240992](https://www.pexels.com/photo/39240992/)), licence Pexels : usage
+  commercial autorisé, attribution facultative ; interdits : la revendre telle quelle, l'utiliser
+  comme logo ou nom commercial. Recadrée (paysage 16:9, portrait 2:3) et compressée en WebP.
+  Elle est signalée « Photo d'illustration » sur le site et disparaît dès qu'une vraie photo de
+  l'atelier est envoyée.
+- **Paramètres → Commerce → Site client** : la photo d'accueil (sinon la première vraie photo d'une
+  création) et le texte de « Notre histoire » (sinon le texte par défaut, sans rien inventer).
+- Le formulaire de la page Contact n'apparaît que si Telegram est configuré (`TELEGRAM_BOT_TOKEN`,
+  `TELEGRAM_CHAT_ID`) : les messages arrivent sur Telegram et ne sont pas enregistrés en base.
+- Animations : apparition au défilement, galerie en fondu, menu mobile ; toutes coupées si le
+  téléphone ou l'ordinateur demande « réduire les animations ».
 
 ## Régénérer les images portant le nom
 

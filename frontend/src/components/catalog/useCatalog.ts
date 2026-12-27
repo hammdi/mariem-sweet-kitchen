@@ -35,5 +35,20 @@ export function useCatalog(params: { search?: string; category?: string } = {}) 
     };
   }, [search, category]);
 
+  // ouverture directe d'un catalogue filtré (ex. /catalogue?categorie=gateau) :
+  // la liste complète des catégories vient d'une requête sans filtre
+  const needCategories = (!!category || !!search) && categories.length === 0;
+  useEffect(() => {
+    if (!needCategories) return;
+    let alive = true;
+    api
+      .get('/catalog')
+      .then((res) => alive && setCategories(res.data.data?.categories || []))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [needCategories]);
+
   return { items, categories, showPrices, defaultLeadTimeHours };
 }

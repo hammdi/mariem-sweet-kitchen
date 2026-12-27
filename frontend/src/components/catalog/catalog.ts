@@ -182,8 +182,10 @@ export const discountText = (item: CatalogItem) =>
 /** Quantité valide la plus proche : au moins le minimum, puis par pas. */
 export function clampQuantity(f: Pick<SaleFormat, 'minQuantity' | 'step'>, q: number) {
   if (!Number.isFinite(q) || q < f.minQuantity) return f.minQuantity;
-  const steps = Math.round((q - f.minQuantity) / f.step);
-  return Math.min(1000, f.minQuantity + steps * f.step);
+  // plafond du serveur (1000), ramené sur le pas : 6 par 6 → 996, pas 1000 (refusé)
+  const maxSteps = Math.floor((1000 - f.minQuantity) / f.step);
+  const steps = Math.min(maxSteps, Math.round((q - f.minQuantity) / f.step));
+  return f.minQuantity + steps * f.step;
 }
 
 /** Prix d'appel du catalogue : « À partir de 7.52 DT / portion ». */
