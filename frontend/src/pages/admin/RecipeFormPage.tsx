@@ -37,6 +37,7 @@ import VariantSaleEditor, {
   saleToBody,
 } from '../../components/admin/VariantSaleEditor';
 import VariantPackagingEditor, {
+  packagingAsPublic,
   packagingDraftError,
   packagingDraftFrom,
   packagingToBody,
@@ -702,6 +703,7 @@ const RecipeFormPage = () => {
                   variantPrice={variantPrices[vIdx] ?? null}
                   variantCost={variantCosts[vIdx] ?? null}
                   finished={finishedFor(vIdx, variant.sizeName)}
+                  packaging={packagingAsPublic(variant.packaging, packagingOptions, marginPercent)}
                 />
                 <Box sx={{ display: 'flex', gap: 2, mt: 1.5, flexWrap: 'wrap' }}>
                   <TextField

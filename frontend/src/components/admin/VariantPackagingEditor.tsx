@@ -18,8 +18,37 @@ import { Add, DeleteOutline } from '@mui/icons-material';
 import { color, radius } from '../../theme/tokens';
 import { formatDT } from '../../utils/format';
 import { PackagingOption, packagingTypeOf } from '../../utils/packaging';
-import { packagingCount, roundMoney } from '../catalog/catalog';
+import { PublicPackaging, packagingCount, roundMoney } from '../catalog/catalog';
 import type { SaleDraft } from './VariantSaleEditor';
+
+/**
+ * Les emballages du brouillon tels que le client les verra (prix = coût + marge),
+ * même formule que le serveur : coût arrondi au 1/10 000, puis × (1 + marge).
+ */
+export function packagingAsPublic(
+  drafts: PackagingDraft[],
+  options: PackagingOption[] | null,
+  marginPercent: number | null
+): PublicPackaging[] {
+  return drafts.flatMap((r) => {
+    const o = (options || []).find((x) => x._id === r.packagingId);
+    const quantity = Number(r.quantity);
+    if (!o || !(quantity > 0)) return [];
+    const unitCost = Math.round(o.pricePerUnit * 10000) / 10000;
+    return [
+      {
+        id: o._id,
+        name: o.name,
+        rule: r.rule,
+        quantity,
+        lotSize: r.rule === 'per_lot' ? Number(r.lotSize) || 1 : null,
+        appliesTo: r.appliesTo,
+        required: r.required,
+        unitSalePrice: marginPercent === null ? null : unitCost * (1 + marginPercent / 100),
+      },
+    ];
+  });
+}
 
 /**
  * EMBALLAGES ASSOCIÉS à une taille de recette (module Emballages).
@@ -64,8 +93,8 @@ export const PACKAGING_RULES: { value: PackagingRule; label: string; help: strin
 
 const SCOPES: { value: PackagingScope; label: string }[] = [
   { value: 'all', label: 'Tous les formats' },
-  { value: 'whole', label: 'Entier seulement' },
-  { value: 'retail', label: 'Au détail seulement' },
+  { value: 'whole', label: 'Format entier seulement' },
+  { value: 'retail', label: 'Portions / pièces seulement' },
 ];
 
 export const packagingDraftFrom = (lines: any[] | undefined): PackagingDraft[] =>
@@ -324,6 +353,17 @@ export default function VariantPackagingEditor({
                   ? ` · ${formatDT(o.pricePerUnit, 3)} l’unité → ${formatDT(o.pricePerUnit * factor, 3)} pour le client`
                   : ''}
               </Typography>
+              {bothFormats && r.appliesTo !== 'all' && (
+                <Typography
+                  variant="caption"
+                  sx={{ color: color.warningDark, fontWeight: 600 }}
+                  data-testid={`packaging-scope-note-${i}`}
+                >
+                  {r.appliesTo === 'whole'
+                    ? `Compté seulement quand le client prend le format entier, pas pour chaque ${sale.unit === 'piece' ? 'pièce' : 'portion'}.`
+                    : 'Compté seulement pour la vente au détail, pas pour le format entier.'}
+                </Typography>
+              )}
               {missing && (
                 <Alert severity="warning">
                   Cet emballage n’existe plus dans la page Emballages : retirez-le ou choisissez-en

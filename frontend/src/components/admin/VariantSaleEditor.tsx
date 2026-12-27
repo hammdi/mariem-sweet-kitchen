@@ -29,6 +29,13 @@ import {
   tierErrors,
   tierWarnings,
 } from '../../utils/salePricing';
+import {
+  PublicPackaging,
+  SaleUnit as CatalogUnit,
+  packagingForQuantity,
+  perUnitPackaging,
+  roundMoney,
+} from '../catalog/catalog';
 
 /**
  * VENTE (information commerciale) d'une taille : ce que le client achète.
@@ -132,6 +139,7 @@ export default function VariantSaleEditor({
   variantPrice,
   variantCost = null,
   finished = null,
+  packaging = [],
 }: {
   value: SaleDraft;
   onChange: (next: SaleDraft) => void;
@@ -140,11 +148,18 @@ export default function VariantSaleEditor({
   variantPrice: number | null; // prix calculé de la taille (recette enregistrée)
   variantCost?: VariantCost | null;
   finished?: FinishedInfo | null; // null : nouvelle taille (enregistrer d'abord)
+  packaging?: PublicPackaging[]; // emballages associés (brouillon), au prix client
 }) {
   const set = (patch: Partial<SaleDraft>) => onChange({ ...value, ...patch });
   const unitWord = value.unit === 'piece' ? 'pièces' : 'portions';
   const units = Number(value.unitsPerRecipe) || portions || 1;
   const size = sizeName.trim() || 'cette taille';
+  // Emballages obligatoires du format principal (mêmes règles que le catalogue et le serveur)
+  const mainPack = packaging.filter((p) => packagingApplies(p, value.unit));
+  const packPerUnit = perUnitPackaging({ packaging: mainPack });
+  const packOnce = mainPack.some((p) => p.required && p.rule !== 'per_unit');
+  const excluded = packaging.filter((p) => p.required && !packagingApplies(p, value.unit));
+  const unitLabel = value.unit === 'piece' ? 'pièce' : 'portion';
   return (
     <Box
       data-testid="sale-editor"
@@ -243,11 +258,35 @@ export default function VariantSaleEditor({
       />
 
       {variantPrice !== null && (
-        <Typography variant="body2" sx={{ mt: 1, fontWeight: 700, color: color.primaryDark }}>
+        <Typography
+          variant="body2"
+          sx={{ mt: 1, fontWeight: 700, color: color.primaryDark }}
+          data-testid="sale-client-price"
+        >
           {value.unit === 'whole'
-            ? `Prix client : ${dt(variantPrice)}`
-            : `Prix client : ${dt(variantPrice)} ÷ ${units} = ${dt(variantPrice / units)} / ${value.unit === 'piece' ? 'pièce' : 'portion'}`}
+            ? packPerUnit > 0
+              ? `Prix client : ${dt(variantPrice)} + emballage ${dt(packPerUnit)} = ${dt(variantPrice + packPerUnit)}`
+              : `Prix client : ${dt(variantPrice)}`
+            : packPerUnit > 0
+              ? `Prix client : ${dt(variantPrice)} ÷ ${units} = ${dt(variantPrice / units)} + emballage ${dt(packPerUnit)} = ${dt(variantPrice / units + packPerUnit)} / ${unitLabel}`
+              : `Prix client : ${dt(variantPrice)} ÷ ${units} = ${dt(variantPrice / units)} / ${unitLabel}`}
         </Typography>
+      )}
+      {variantPrice !== null && packOnce && (
+        <Typography variant="caption" sx={{ display: 'block', color: color.inkSoft }}>
+          + emballages comptés par commande, par lot ou par recette : ajoutés une fois au total
+          (voir l'aperçu).
+        </Typography>
+      )}
+      {excluded.length > 0 && (
+        <Alert severity="info" sx={{ mt: 1, py: 0 }} data-testid="packaging-excluded">
+          {excluded.map((p) => `« ${p.name} »`).join(', ')}{' '}
+          {excluded.length > 1 ? 'ne sont comptés' : 'n’est compté'}{' '}
+          {value.unit === 'whole'
+            ? 'que pour la vente au détail, qui n’est pas proposée'
+            : `que pour ${value.wholeLabel || `${size} entier`}, pas pour chaque ${unitLabel}`}
+          . Pour l'inclure ici, choisissez « Tous les formats » dans Emballages associés.
+        </Alert>
       )}
       {variantCost && (
         <MarginExplanation
@@ -255,6 +294,13 @@ export default function VariantSaleEditor({
           units={value.unit === 'whole' ? 1 : units}
           unit={value.unit}
         />
+      )}
+      {variantCost && packPerUnit > 0 && (
+        <Typography variant="body2" sx={{ color: color.ink }} data-testid="packaging-cost-line">
+          Emballage obligatoire par {value.unit === 'whole' ? 'entier' : unitLabel} : coût{' '}
+          {dt(packPerUnit / (1 + variantCost.marginPercent / 100))} + marge{' '}
+          {variantCost.marginPercent} % = <b>{dt(packPerUnit)}</b> (sans remise de palier)
+        </Typography>
       )}
 
       <CommercialPricing
@@ -277,10 +323,15 @@ export default function VariantSaleEditor({
         }
         finished={finished}
         size={size}
+        packaging={mainPack}
       />
     </Box>
   );
 }
+
+/** Un emballage concerne-t-il ce format (« Tous les formats », entier, au détail) ? */
+const packagingApplies = (p: PublicPackaging, unit: SaleUnit) =>
+  p.appliesTo === 'all' || (p.appliesTo === 'whole') === (unit === 'whole');
 
 const ONE: Record<SaleUnit, string> = { whole: 'entier', portion: 'portion', piece: 'pièce' };
 const MANY: Record<SaleUnit, string> = { whole: 'entiers', portion: 'portions', piece: 'pièces' };
@@ -348,6 +399,7 @@ function CommercialPricing({
   unitCost,
   finished,
   size,
+  packaging,
 }: {
   value: SaleDraft;
   onChange: (next: SaleDraft) => void;
@@ -356,8 +408,11 @@ function CommercialPricing({
   unitCost: number | null;
   finished: FinishedInfo | null;
   size: string;
+  packaging: PublicPackaging[]; // emballages du format principal
 }) {
   const unit = value.unit;
+  const packPerUnit = perUnitPackaging({ packaging });
+  const withPack = packaging.some((p) => p.required);
   const setTiers = (tiers: TierDraft[]) => onChange({ ...value, tiers });
   const setTier = (i: number, patch: Partial<TierDraft>) =>
     setTiers(value.tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)));
@@ -515,13 +570,14 @@ function CommercialPricing({
           <Table
             size="small"
             data-testid="sale-preview"
-            sx={{ bgcolor: 'background.paper', minWidth: 560 }}
+            sx={{ bgcolor: 'background.paper', minWidth: withPack ? 660 : 560 }}
           >
             <TableHead>
               <TableRow>
                 <TableCell>Quantité</TableCell>
                 <TableCell align="right">Prix / {ONE[unit]}</TableCell>
                 <TableCell align="right">Total client</TableCell>
+                {withPack && <TableCell align="right">dont emballage</TableCell>}
                 <TableCell align="right">Économie</TableCell>
                 <TableCell align="right">Fournées</TableCell>
                 <TableCell align="right">Il restera</TableCell>
@@ -531,20 +587,31 @@ function CommercialPricing({
               {quantities.map((q) => {
                 const p = priceQuantity(normalUnit, q, eff);
                 const plan = productionPlan(q, unitsPerBatch, stock);
+                // Emballage : jamais remisé ; « par commande / lot » compté une seule fois
+                const pack = packagingForQuantity(
+                  { packaging, unit: unit as CatalogUnit, unitsPerRecipe: unitsPerBatch },
+                  q
+                );
+                const total = roundMoney(p.total + pack.total);
                 return (
                   <TableRow key={q}>
                     <TableCell>{count(unit, q)}</TableCell>
                     <TableCell align="right">
                       {p.tier && (
                         <Box component="s" sx={{ color: color.inkSoft, mr: 0.5 }}>
-                          {roundForDisplay(normalUnit).toFixed(2)}
+                          {roundForDisplay(normalUnit + packPerUnit).toFixed(2)}
                         </Box>
                       )}
-                      {dt(p.unitPrice)}
+                      {dt(p.unitPrice + packPerUnit)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
-                      {dt(p.total)}
+                      {dt(total)}
                     </TableCell>
+                    {withPack && (
+                      <TableCell align="right" sx={{ color: color.inkSoft }}>
+                        {pack.total > 0 ? dt(pack.total) : '—'}
+                      </TableCell>
+                    )}
                     <TableCell
                       align="right"
                       sx={{ color: p.savings > 0 ? color.successDark : color.inkSoft }}
@@ -571,6 +638,14 @@ function CommercialPricing({
               })}
             </TableBody>
           </Table>
+          {packaging.length > 0 && (
+            <Typography variant="caption" sx={{ display: 'block', color: color.inkSoft, mt: 0.5 }}>
+              {withPack ? 'Emballages obligatoires compris (sans remise de palier). ' : ''}
+              {packaging.some((x) => !x.required)
+                ? 'Les options d’emballage ne sont comptées que si le client les choisit.'
+                : ''}
+            </Typography>
+          )}
         </Box>
       )}
     </Box>
