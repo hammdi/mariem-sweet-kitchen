@@ -10,6 +10,8 @@ import { authenticate, authorize } from '../middleware/auth';
 import { asyncHandler, createError } from '../middleware/errorHandler';
 import { round } from '../services/unitService';
 import { packagingForecastLine, quotePackaging } from '../services/packagingService';
+import { productionPlan, resolveSale } from '../services/commercialPricing';
+import { planForNewItem } from '../services/finishedStockService';
 
 const router = express.Router();
 
@@ -57,18 +59,30 @@ router.get(
 
     const prices: Record<
       string,
-      { sizeName: string; portions: number; total: number | null; error?: string }[]
+      {
+        sizeName: string;
+        portions: number;
+        total: number | null;
+        cost?: number; // coût de revient (ingrédients + électricité + eau), avant marge
+        margin?: number;
+        marginPercent?: number;
+        error?: string;
+      }[]
     > = {};
     for (const r of recipes) {
       prices[r._id.toString()] = r.variants.map((v) => {
         try {
+          const p = PriceCalculationService.computeVariantPrice(
+            v as unknown as PopulatedVariant,
+            settings
+          );
           return {
             sizeName: v.sizeName,
             portions: v.portions,
-            total: PriceCalculationService.computeVariantPrice(
-              v as unknown as PopulatedVariant,
-              settings
-            ).total,
+            total: p.total,
+            cost: Math.round((p.total - p.margin) * 1000) / 1000,
+            margin: p.margin,
+            marginPercent: p.marginPercent,
           };
         } catch (e) {
           // unite incompatible : pas de prix plutot qu'un prix faux
@@ -99,6 +113,8 @@ interface QuoteItemInput {
   quantity?: number;
   clientProvidedIngredients?: string[];
   packaging?: { packagingId: string; quantity: number }[];
+  saleUnit?: string;
+  saleQuantity?: number;
   custom?: {
     name?: string;
     sizeName?: string;
@@ -131,11 +147,13 @@ router.post(
     let packagingTotalRaw = 0;
 
     for (const item of items) {
-      const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
+      let quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
+      let saleVariant: { portions: number; sale?: any } | null = null; // réglages de vente
       const provided = (item.clientProvidedIngredients || []).map(String);
       let variant: PopulatedVariant | null = null;
       let label = '';
       let sizeName = '';
+      let recipeDoc: { _id: unknown; variants: any[] } | null = null;
 
       if (item.recipeId && Types.ObjectId.isValid(item.recipeId)) {
         const recipe = await Recipe.findById(item.recipeId)
@@ -144,6 +162,8 @@ router.post(
         const v = recipe?.variants[item.variantIndex ?? 0];
         if (recipe && v) {
           variant = v as unknown as PopulatedVariant;
+          saleVariant = v;
+          recipeDoc = recipe;
           label = recipe.name;
           sizeName = v.sizeName;
         }
@@ -196,15 +216,37 @@ router.post(
         lines.push(null);
         continue;
       }
+      // vente entière (par défaut) ou au détail : mêmes règles que la commande
+      let resolved;
+      try {
+        resolved = resolveSale(saleVariant || { portions: 1 }, breakdown.total, item);
+      } catch (e) {
+        errors.push(`${label} : ${(e as Error).message}`);
+        lines.push(null);
+        continue;
+      }
+      quantity = resolved.recipeQuantity;
+      // production : portions déjà prêtes, fournées, portions restantes (même calcul que la commande)
+      const production = recipeDoc
+        ? await planForNewItem(recipeDoc, item.variantIndex ?? 0, resolved.sale)
+        : productionPlan(quantity, 1, 0);
       lines.push({
         label,
         sizeName,
-        quantity,
-        unitPrice: breakdown.total, // prix du produit (recette), sans emballage
+        quantity, // tailles à préparer
+        sale: resolved.sale, // ce que le client achète
+        saleUnitPrice: resolved.unitPrice, // précis (par portion / pièce / entier), remise comprise
+        normalUnitPrice: resolved.normalUnitPrice, // sans remise
+        normalTotal: resolved.normalTotal,
+        savings: resolved.savings,
+        tier: resolved.tier, // palier appliqué (ou null)
+        productTotal: resolved.productTotal,
+        production,
+        unitPrice: breakdown.total, // prix de la taille entière (recette), sans emballage
         packaging: pack.lines, // quantités pour 1 article
         packagingUnitCost: pack.unitCost,
         portions: variant.portions || 1,
-        lineTotal: round((breakdown.total + pack.unitCost) * quantity),
+        lineTotal: round(resolved.productTotal + pack.unitCost * quantity),
         breakdown: {
           ingredientsCost: breakdown.ingredientsCost,
           electricityCost: breakdown.electricityCost,
@@ -212,14 +254,21 @@ router.post(
           margin: breakdown.margin,
         },
       });
-      forecast.push({ variant, quantity, clientProvidedIngredients: provided, label });
+      if (production.batches > 0) {
+        forecast.push({
+          variant,
+          quantity: production.batches,
+          clientProvidedIngredients: provided,
+          label,
+        });
+      }
       const packLine = packagingForecastLine(pack.forecast, quantity, label);
       if (packLine) {
         forecast.push(packLine);
       }
-      productsTotalRaw += breakdown.total * quantity;
+      productsTotalRaw += resolved.productTotal;
       packagingTotalRaw += pack.unitCost * quantity;
-      itemsTotalRaw += (breakdown.total + pack.unitCost) * quantity;
+      itemsTotalRaw += resolved.productTotal + pack.unitCost * quantity;
     }
 
     const itemsTotal = itemsTotalRaw;

@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { Order } from '../models/Order';
+import { Order, itemProductTotal } from '../models/Order';
 import { Recipe } from '../models/Recipe';
 import { StockHistory } from '../models/StockHistory';
 import { AvailabilityBlock } from '../models/AvailabilityBlock';
@@ -20,6 +20,8 @@ import {
 } from '../services/stockMovementService';
 import { assertRecipeUnits } from '../services/recipeUnitValidation';
 import { resolvePackaging } from '../services/packagingService';
+import { ResolvedSale, resolveSale } from '../services/commercialPricing';
+import { planForNewItem, storeLeftover } from '../services/finishedStockService';
 import { roundQty } from '../services/unitService';
 import {
   buildActionRequired,
@@ -39,6 +41,10 @@ import { changeOrderStatus, PREPARATION_STARTED } from '../services/orderWorkflo
 import { idempotent } from '../middleware/idempotency';
 
 const router = express.Router();
+
+/** Vente enregistrée sur l'article : au détail, ou entière avec remise de palier ; sinon rien (comme avant). */
+const storedSale = (r: ResolvedSale) =>
+  r.sale.unit === 'whole' && !r.sale.discount ? undefined : r.sale;
 
 /**
  * Frais supplémentaires d'une commande (transport, emballage, livraison…).
@@ -126,11 +132,16 @@ router.post(
         item.variantIndex,
         []
       );
+      // vente entière, à la portion ou à la pièce selon les réglages de la taille
+      // (prix dégressif compris), puis plan de production (portions déjà prêtes)
+      const resolved = resolveSale(recipe.variants[item.variantIndex], price.total, item);
 
       orderItems.push({
         recipeId: item.recipeId,
         variantIndex: item.variantIndex,
-        quantity: item.quantity || 1,
+        quantity: resolved.recipeQuantity,
+        sale: storedSale(resolved),
+        production: await planForNewItem(recipe, item.variantIndex, resolved.sale),
         clientOfferedIngredients: item.clientOfferedIngredients || [],
         clientProvidedIngredients: [],
         calculatedPrice: {
@@ -178,9 +189,11 @@ router.post(
         const recipeName = recipe && typeof recipe === 'object' ? recipe.name : 'Recette';
         return {
           recipeName,
-          sizeName: `Variant ${item.variantIndex + 1}`,
-          quantity: item.quantity,
-          unitPrice: item.calculatedPrice?.total || 0,
+          sizeName: item.sale
+            ? `au détail (${item.sale.unit === 'portion' ? 'portions' : 'pièces'})`
+            : `Variant ${item.variantIndex + 1}`,
+          quantity: item.sale?.quantity ?? item.quantity,
+          unitPrice: itemProductTotal(item) / (item.sale?.quantity ?? item.quantity),
         };
       }),
     });
@@ -191,7 +204,7 @@ router.post(
     // Réponse publique : un résumé, jamais le détail du calcul ni la composition
     res.status(201).json({
       success: true,
-      message: 'Commande envoyee, Mariem vous contactera',
+      message: 'Commande envoyée, nous vous rappelons pour confirmer',
       data: {
         order: {
           _id: order._id,
@@ -202,8 +215,9 @@ router.post(
           items: order.items.map((item: any) => ({
             name: item.recipeId?.name || 'Création',
             sizeName: item.recipeId?.variants?.[item.variantIndex]?.sizeName || '',
-            quantity: item.quantity,
-            price: item.calculatedPrice?.total || 0,
+            quantity: item.sale?.quantity ?? item.quantity,
+            unit: item.sale?.unit || 'whole',
+            total: itemProductTotal(item),
           })),
         },
       },
@@ -264,11 +278,14 @@ router.post(
           item.variantIndex,
           item.clientProvidedIngredients || []
         );
+        const resolved = resolveSale(recipe.variants[item.variantIndex], price.total, item);
 
         orderItems.push({
           recipeId: item.recipeId,
           variantIndex: item.variantIndex,
-          quantity: item.quantity || 1,
+          quantity: resolved.recipeQuantity,
+          sale: storedSale(resolved),
+          production: await planForNewItem(recipe, item.variantIndex, resolved.sale),
           clientOfferedIngredients: item.clientProvidedIngredients || [],
           clientProvidedIngredients: item.clientProvidedIngredients || [],
           calculatedPrice: {
@@ -364,9 +381,11 @@ router.post(
         const recipe = item.recipeId;
         return {
           recipeName: recipe?.name || 'Recette',
-          sizeName: 'Custom',
-          quantity: item.quantity,
-          unitPrice: item.calculatedPrice?.total || 0,
+          sizeName: item.sale
+            ? `au détail (${item.sale.unit === 'portion' ? 'portions' : 'pièces'})`
+            : 'Custom',
+          quantity: item.sale?.quantity ?? item.quantity,
+          unitPrice: itemProductTotal(item) / (item.sale?.quantity ?? item.quantity),
         };
       }),
     });
@@ -645,6 +664,22 @@ router.post(
           : 'Rien a remettre en stock',
       data: { restored },
     });
+  })
+);
+
+// @desc    Ranger les portions restantes d'un article dans le stock de portions prêtes
+// @route   POST /api/orders/:id/items/:index/store-leftover
+router.post(
+  '/:id/items/:index/store-leftover',
+  authenticate,
+  authorize('admin'),
+  asyncHandler(async (req: Request, res: Response) => {
+    const stock = await storeLeftover(req.params.id, req.params.index, req.user!.email);
+    const order = await Order.findById(req.params.id).populate(
+      'items.recipeId',
+      'name images variants'
+    );
+    res.json({ success: true, data: { order, finishedUnits: stock?.units ?? null } });
   })
 );
 

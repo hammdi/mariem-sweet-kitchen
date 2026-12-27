@@ -8,6 +8,15 @@ import { syncPurchaseNeedsSafe } from '../services/purchaseNeedService';
 
 const router = express.Router();
 
+/** Délai de préparation en heures (vide = délai général des paramètres). */
+function cleanLeadTime(input: unknown): number | undefined {
+  if (input === null || input === '' || input === undefined) {
+    return undefined;
+  }
+  const n = Number(input);
+  return Number.isFinite(n) && n >= 0 && n <= 24 * 60 ? Math.round(n) : undefined;
+}
+
 /** Recommandations client : lignes non vides, 8 maximum. */
 function cleanRecommendations(input: unknown): string[] {
   if (!Array.isArray(input)) {
@@ -98,7 +107,16 @@ router.post(
     }
 
     await assertRecipeUnits(variants);
-    const recipe = new Recipe({ name, description, categories, variants, images, recommendations });
+    const recipe = new Recipe({
+      name,
+      description,
+      categories,
+      variants,
+      images,
+      recommendations,
+      summary: typeof req.body.summary === 'string' ? req.body.summary : undefined,
+      leadTimeHours: cleanLeadTime(req.body.leadTimeHours),
+    });
     await recipe.save();
 
     await recipe.populate([
@@ -133,12 +151,15 @@ router.post(
       images: [...original.images],
       categories: [...(original.categories || [])],
       recommendations: [...(original.recommendations || [])],
+      summary: original.summary,
+      leadTimeHours: original.leadTimeHours,
       variants: original.variants.map((v) => ({
         sizeName: v.sizeName,
         portions: v.portions,
         weightGrams: v.weightGrams,
         dimensions: v.dimensions,
         saleMode: v.saleMode,
+        sale: v.sale,
         ingredients: v.ingredients.map((i) => ({
           ingredientId: i.ingredientId,
           quantity: i.quantity,
@@ -190,6 +211,12 @@ router.put(
     }
     if (images !== undefined) {
       recipe.images = images;
+    }
+    if (req.body.summary !== undefined) {
+      recipe.summary = typeof req.body.summary === 'string' ? req.body.summary : '';
+    }
+    if (req.body.leadTimeHours !== undefined) {
+      recipe.leadTimeHours = cleanLeadTime(req.body.leadTimeHours);
     }
     if (req.body.recommendations !== undefined) {
       recipe.recommendations = cleanRecommendations(req.body.recommendations);

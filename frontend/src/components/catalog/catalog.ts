@@ -1,50 +1,222 @@
 /**
- * Catalogue client : vitrine (photos, description, tailles, prix).
+ * Catalogue client : vitrine (photos, textes, tailles, formats de vente, prix).
  * Jamais la composition ni le détail du calcul — le serveur ne les envoie pas.
+ *
+ * Les calculs de prix suivent exactement ceux du serveur (commercialPricing) :
+ * prix unitaire précis = prix de la taille ÷ portions (ou pièces) vendues ;
+ * total arrondi au millime ; affichage à 2 décimales.
  */
+import { roundForDisplay } from '../../utils/format';
+
+export type SaleUnit = 'whole' | 'portion' | 'piece';
+
+export interface CatalogSale {
+  unit: SaleUnit;
+  unitsPerRecipe: number;
+  minQuantity: number;
+  step: number;
+  allowWhole: boolean;
+  wholeLabel: string;
+  customQuantity: boolean;
+  unitSalePrice: number | null; // sans remise
+  tiers: PublicTier[]; // prix dégressifs actifs (vides si les prix sont masqués)
+}
+
+/** Palier de prix dégressif tel que publié (prix unitaire précis, remise en %). */
+export interface PublicTier {
+  minQuantity: number;
+  maxQuantity: number | null;
+  unitSalePrice: number;
+  percentOff: number;
+}
+
 export interface CatalogVariant {
   sizeName: string;
   portions: number;
   weightGrams: number | null;
   dimensions: string;
   saleMode: string;
-  price: number | null;
+  price: number | null; // prix de la taille entière
+  sale: CatalogSale;
 }
 
 export interface CatalogItem {
   _id: string;
+  slug: string;
   name: string;
+  summary: string;
   description: string;
   images: string[];
   categories: string[];
   recommendations: string[];
+  leadTimeHours: number | null;
   variants: CatalogVariant[];
+  fromPrice: { price: number; unit: SaleUnit } | null;
+  discount?: { minQuantity: number; unit: SaleUnit; percentOff: number } | null;
 }
 
-/** Prix d'appel : la taille la moins chère (null si aucun prix affiché). */
-export const fromPrice = (item: CatalogItem): number | null => {
-  const prices = item.variants
-    .map((v) => v.price)
-    .filter((p): p is number => typeof p === 'number');
-  return prices.length ? Math.min(...prices) : null;
+export const UNIT_LABELS: Record<SaleUnit, { one: string; many: string }> = {
+  whole: { one: 'entier', many: 'entiers' },
+  portion: { one: 'portion', many: 'portions' },
+  piece: { one: 'pièce', many: 'pièces' },
 };
 
-export const formatPrice = (n: number) =>
-  `${Number.isInteger(n) ? n : n.toFixed(n * 10 === Math.round(n * 10) ? 1 : 2)} DT`;
+/** Prix affiché : toujours 2 décimales (7.52 DT). */
+export const formatPrice = (n: number) => `${roundForDisplay(n).toFixed(2)} DT`;
+
+/** « 7.52 DT / portion » ou « 60.14 DT » pour une vente entière. */
+export const priceWithUnit = (price: number, unit: SaleUnit) =>
+  unit === 'whole' ? formatPrice(price) : `${formatPrice(price)} / ${UNIT_LABELS[unit].one}`;
+
+/** Arrondi monétaire de l'application : au millime. */
+export const roundMoney = (n: number) => Math.round(n * 1000) / 1000;
+
+/** Un format proposé au client pour une taille. */
+export interface SaleFormat {
+  key: string; // `${variantIndex}:${unit}`
+  variantIndex: number;
+  unit: SaleUnit;
+  title: string; // « À la portion », « Gâteau entier »…
+  unitPrice: number | null; // précis
+  minQuantity: number;
+  step: number;
+  customQuantity: boolean;
+  tiers: PublicTier[]; // seulement pour le format principal de la taille
+}
+
+export function saleFormats(item: CatalogItem): SaleFormat[] {
+  return item.variants.flatMap((v, i) => {
+    const out: SaleFormat[] = [];
+    if (v.sale.unit !== 'whole') {
+      out.push({
+        key: `${i}:${v.sale.unit}`,
+        variantIndex: i,
+        unit: v.sale.unit,
+        title: v.sale.unit === 'portion' ? 'À la portion' : 'À la pièce',
+        unitPrice: v.sale.unitSalePrice,
+        minQuantity: v.sale.minQuantity,
+        step: v.sale.step,
+        customQuantity: v.sale.customQuantity,
+        tiers: v.sale.tiers || [],
+      });
+    }
+    if (v.sale.unit === 'whole' || v.sale.allowWhole) {
+      out.push({
+        key: `${i}:whole`,
+        variantIndex: i,
+        unit: 'whole',
+        title: v.sale.wholeLabel || (v.sale.unit === 'whole' ? v.sizeName : `${v.sizeName} entier`),
+        unitPrice: v.price,
+        minQuantity: 1,
+        step: 1,
+        customQuantity: v.sale.customQuantity,
+        // « entier » en plus d'une vente à la portion : pas de palier (comme le serveur)
+        tiers: v.sale.unit === 'whole' ? v.sale.tiers || [] : [],
+      });
+    }
+    return out;
+  });
+}
+
+/** Total exact d'une sélection, sans remise (même formule que la commande). */
+export const formatTotal = (f: Pick<SaleFormat, 'unitPrice'>, quantity: number) =>
+  f.unitPrice === null ? null : roundMoney(f.unitPrice * quantity);
+
+/** Palier qui s'applique à une quantité (ou null). */
+export const tierFor = (tiers: PublicTier[], quantity: number) =>
+  tiers.find(
+    (t) => quantity >= t.minQuantity && (t.maxQuantity === null || quantity <= t.maxQuantity)
+  ) || null;
+
+export interface QuantityPrice {
+  tier: PublicTier | null;
+  normalUnitPrice: number;
+  unitPrice: number; // remise comprise, précis
+  normalTotal: number;
+  total: number; // remise comprise, au millime
+  savings: number;
+}
+
+/** Prix d'une quantité avec le prix dégressif éventuel — même calcul que le serveur. */
+export function priceForQuantity(
+  f: Pick<SaleFormat, 'unitPrice' | 'tiers'>,
+  quantity: number
+): QuantityPrice | null {
+  if (f.unitPrice === null) return null;
+  const tier = tierFor(f.tiers, quantity);
+  const unitPrice = tier ? tier.unitSalePrice : f.unitPrice;
+  const normalTotal = roundMoney(f.unitPrice * quantity);
+  const total = roundMoney(unitPrice * quantity);
+  return {
+    tier,
+    normalUnitPrice: f.unitPrice,
+    unitPrice,
+    normalTotal,
+    total,
+    savings: roundMoney(normalTotal - total),
+  };
+}
+
+/** « 5 à 9 portions », « 10 portions et plus ». */
+export const tierRangeText = (
+  t: Pick<PublicTier, 'minQuantity' | 'maxQuantity'>,
+  unit: SaleUnit
+) => {
+  const word =
+    unit === 'whole' ? (t.maxQuantity === 1 ? 'entier' : 'entiers') : UNIT_LABELS[unit].many;
+  if (t.maxQuantity === null) return `${t.minQuantity} ${word} et plus`;
+  if (t.maxQuantity === t.minQuantity) return `${t.minQuantity} ${word}`;
+  return `${t.minQuantity} à ${t.maxQuantity} ${word}`;
+};
+
+/** Carte du catalogue : « Prix dégressif dès 5 portions ». */
+export const discountText = (item: CatalogItem) =>
+  item.discount
+    ? `Prix dégressif dès ${item.discount.minQuantity} ${
+        item.discount.unit === 'whole'
+          ? 'unités'
+          : UNIT_LABELS[item.discount.unit][item.discount.minQuantity > 1 ? 'many' : 'one']
+      }`
+    : null;
+
+/** Quantité valide la plus proche : au moins le minimum, puis par pas. */
+export function clampQuantity(f: Pick<SaleFormat, 'minQuantity' | 'step'>, q: number) {
+  if (!Number.isFinite(q) || q < f.minQuantity) return f.minQuantity;
+  const steps = Math.round((q - f.minQuantity) / f.step);
+  return Math.min(1000, f.minQuantity + steps * f.step);
+}
+
+/** Prix d'appel du catalogue : « À partir de 7.52 DT / portion ». */
+export const fromPriceText = (item: CatalogItem) =>
+  item.fromPrice ? `À partir de ${priceWithUnit(item.fromPrice.price, item.fromPrice.unit)}` : null;
 
 export const formatWeight = (g: number) =>
   g >= 1000 ? `${String(parseFloat((g / 1000).toFixed(2))).replace('.', ',')} kg` : `${g} g`;
 
-/** Infos d'une taille, dans l'ordre de lecture : portions, poids, dimensions, façon de vente. */
+/** Infos d'une taille : portions, poids, dimensions (ancien libellé libre si présent). */
 export const variantFacts = (v: CatalogVariant): string[] =>
   [
-    `${v.portions} portion${v.portions > 1 ? 's' : ''}`,
+    v.sale.unit === 'piece'
+      ? `${v.sale.unitsPerRecipe} pièces`
+      : `${v.portions} portion${v.portions > 1 ? 's' : ''}`,
     v.weightGrams ? `≈ ${formatWeight(v.weightGrams)}` : '',
     v.dimensions,
     v.saleMode,
   ].filter(Boolean);
 
-export const WHATSAPP_URL = (text?: string) =>
-  `https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || '21612345678'}${
-    text ? `?text=${encodeURIComponent(text)}` : ''
-  }`;
+/** Délai annoncé : celui de la création, sinon le délai général. */
+export const leadTimeText = (hours: number | null | undefined) => {
+  if (!hours) return null;
+  if (hours % 24 === 0) return `À commander ${hours / 24} jour${hours > 24 ? 's' : ''} à l’avance`;
+  return `À commander ${hours} h à l’avance`;
+};
+
+export const productPath = (item: Pick<CatalogItem, 'slug' | '_id'>) =>
+  `/catalogue/${item.slug || item._id}`;
+
+/** Lien WhatsApp seulement si un numéro est configuré dans la fiche du commerce. */
+export const whatsappUrl = (number: string, text?: string) => {
+  const digits = (number || '').replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+};

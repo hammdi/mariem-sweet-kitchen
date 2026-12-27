@@ -27,7 +27,7 @@ import {
 import { Add, Delete, ShoppingBag, Inventory2 } from '@mui/icons-material';
 import ClientPicker from '../../components/admin/ClientPicker';
 import StockNeedsPanel from '../../components/admin/StockNeedsPanel';
-import type { Client, Quote } from '../../types/admin';
+import type { Client, Quote, QuoteLine } from '../../types/admin';
 import { formatDT } from '../../utils/format';
 import { getOrderFormIssues } from '../../utils/orderForm';
 import DateTimeField from '../../components/common/DateTimeField';
@@ -65,6 +65,8 @@ interface OrderItemForm {
   quantity: number;
   clientProvidedIngredients: string[];
   packaging: PackagingChoice[]; // emballage de CET article (hors prix de la recette)
+  // vente au détail : quantity = portions / pièces quand saleUnit n'est pas « whole »
+  saleUnit: 'whole' | 'portion' | 'piece';
 }
 
 const emptyItem = (): OrderItemForm => ({
@@ -81,6 +83,7 @@ const emptyItem = (): OrderItemForm => ({
   quantity: 1,
   clientProvidedIngredients: [],
   packaging: [],
+  saleUnit: 'whole',
 });
 
 /** Article prérempli depuis le calculateur de prix (navigation avec state). */
@@ -259,6 +262,8 @@ const ManualOrderPage = () => {
           recipeId: item.recipeId,
           variantIndex: item.variantIndex,
           quantity: item.quantity,
+          saleUnit: item.saleUnit,
+          saleQuantity: item.quantity,
           clientProvidedIngredients: item.clientProvidedIngredients,
           packaging: item.packaging.filter((p) => p.quantity > 0),
         };
@@ -453,6 +458,12 @@ const ManualOrderPage = () => {
                             recipeId: val?._id || '',
                             recipeName: val?.name || '',
                             variantIndex: 0,
+                            saleUnit: val?.variants?.[0]?.sale?.unit || 'whole',
+                            quantity:
+                              val?.variants?.[0]?.sale?.unit &&
+                              val.variants[0].sale.unit !== 'whole'
+                                ? val.variants[0].sale.minQuantity || 1
+                                : 1,
                           })
                         }
                         renderInput={(params) => (
@@ -472,10 +483,51 @@ const ManualOrderPage = () => {
                                   label={`${v.sizeName} — ${formatDT(catalogPrices[recipe._id]?.[vi]?.total)}`}
                                   color={item.variantIndex === vi ? 'primary' : 'default'}
                                   variant={item.variantIndex === vi ? 'filled' : 'outlined'}
-                                  onClick={() => updateItem(itemIndex, { variantIndex: vi })}
+                                  onClick={() =>
+                                    updateItem(itemIndex, {
+                                      variantIndex: vi,
+                                      saleUnit: v.sale?.unit || 'whole',
+                                      quantity:
+                                        v.sale?.unit && v.sale.unit !== 'whole'
+                                          ? v.sale.minQuantity || 1
+                                          : 1,
+                                    })
+                                  }
                                   sx={{ cursor: 'pointer' }}
                                 />
                               ))}
+                              {/* vente au détail : à la portion / pièce, ou entier si autorisé */}
+                              {(() => {
+                                const sale = recipe.variants[item.variantIndex]?.sale;
+                                if (!sale || sale.unit === 'whole') return null;
+                                const retail =
+                                  sale.unit === 'portion' ? 'À la portion' : 'À la pièce';
+                                return (
+                                  <Box sx={{ display: 'flex', gap: 1, width: '100%', mt: 0.5 }}>
+                                    <Chip
+                                      label={retail}
+                                      color={item.saleUnit !== 'whole' ? 'secondary' : 'default'}
+                                      variant={item.saleUnit !== 'whole' ? 'filled' : 'outlined'}
+                                      onClick={() =>
+                                        updateItem(itemIndex, {
+                                          saleUnit: sale.unit,
+                                          quantity: sale.minQuantity || 1,
+                                        })
+                                      }
+                                    />
+                                    {sale.allowWhole !== false && (
+                                      <Chip
+                                        label={sale.wholeLabel || 'Entier'}
+                                        color={item.saleUnit === 'whole' ? 'secondary' : 'default'}
+                                        variant={item.saleUnit === 'whole' ? 'filled' : 'outlined'}
+                                        onClick={() =>
+                                          updateItem(itemIndex, { saleUnit: 'whole', quantity: 1 })
+                                        }
+                                      />
+                                    )}
+                                  </Box>
+                                );
+                              })()}
                             </Box>
                           );
                         })()}
@@ -710,7 +762,13 @@ const ManualOrderPage = () => {
                     <TextField
                       data-tour={itemIndex === 0 ? 'order-quantity' : undefined}
                       size="small"
-                      label="Quantité"
+                      label={
+                        item.saleUnit === 'portion'
+                          ? 'Portions'
+                          : item.saleUnit === 'piece'
+                            ? 'Pièces'
+                            : 'Quantité'
+                      }
                       type="number"
                       sx={{ width: 100 }}
                       value={item.quantity}
@@ -723,17 +781,22 @@ const ManualOrderPage = () => {
                     />
                     {quote?.lines[itemIndex] && (
                       <Typography sx={{ fontWeight: 600 }}>
-                        {quote.lines[itemIndex]!.quantity} ×{' '}
-                        {formatDT(
-                          quote.lines[itemIndex]!.unitPrice +
-                            (quote.lines[itemIndex]!.packagingUnitCost || 0)
-                        )}{' '}
+                        {quote.lines[itemIndex]!.sale &&
+                        quote.lines[itemIndex]!.sale!.unit !== 'whole'
+                          ? `${quote.lines[itemIndex]!.sale!.quantity} ${quote.lines[itemIndex]!.sale!.unit === 'portion' ? 'portion(s)' : 'pièce(s)'} × ${formatDT(quote.lines[itemIndex]!.saleUnitPrice)}`
+                          : `${quote.lines[itemIndex]!.quantity} × ${formatDT(
+                              (quote.lines[itemIndex]!.tier
+                                ? quote.lines[itemIndex]!.saleUnitPrice!
+                                : quote.lines[itemIndex]!.unitPrice) +
+                                (quote.lines[itemIndex]!.packagingUnitCost || 0)
+                            )}`}{' '}
                         ={' '}
                         <Box component="span" sx={{ color: 'primary.main' }}>
                           {formatDT(quote.lines[itemIndex]!.lineTotal)}
                         </Box>
                       </Typography>
                     )}
+                    {quote?.lines[itemIndex] && <QuoteLineExtras line={quote.lines[itemIndex]!} />}
                   </Box>
                   {(item.mode === 'custom' || item.recipeId) && (
                     <Box sx={{ mt: 2 }}>
@@ -788,7 +851,11 @@ const ManualOrderPage = () => {
                         >
                           <Box>
                             <Typography variant="body2">
-                              {l.label} {l.sizeName} — {l.quantity} × {formatDT(l.unitPrice)}
+                              {l.label} {l.sizeName} —{' '}
+                              {l.sale && l.sale.unit !== 'whole'
+                                ? `${l.sale.quantity} ${l.sale.unit === 'portion' ? 'portion(s)' : 'pièce(s)'} × ${formatDT(l.saleUnitPrice)}`
+                                : `${l.quantity} × ${formatDT(l.tier ? l.saleUnitPrice! : l.unitPrice)}`}
+                              {(l.savings || 0) > 0 && ` (prix dégressif, −${formatDT(l.savings)})`}
                             </Typography>
                             {(l.packagingUnitCost || 0) > 0 && (
                               <Typography variant="caption" sx={{ color: color.inkSoft }}>
@@ -898,3 +965,40 @@ const ManualOrderPage = () => {
 };
 
 export default ManualOrderPage;
+
+/** Prix dégressif et production d'une ligne du devis (portions prêtes, fournées, restes). */
+function QuoteLineExtras({ line }: { line: QuoteLine }) {
+  const unit = line.sale?.unit || 'whole';
+  const word = (q: number) =>
+    unit === 'portion'
+      ? q > 1
+        ? 'portions'
+        : 'portion'
+      : unit === 'piece'
+        ? q > 1
+          ? 'pièces'
+          : 'pièce'
+        : q > 1
+          ? 'entiers'
+          : 'entier';
+  const p = line.production;
+  return (
+    <Box sx={{ width: '100%' }} data-testid="quote-extras">
+      {line.tier && (line.savings || 0) > 0 && (
+        <Typography variant="body2" sx={{ color: color.successDark, fontWeight: 600 }}>
+          Prix dégressif : {formatDT(line.saleUnitPrice)} au lieu de{' '}
+          {formatDT(line.normalUnitPrice)} — économie {formatDT(line.savings)}
+        </Typography>
+      )}
+      {p && (
+        <Typography variant="caption" sx={{ color: color.inkSoft, display: 'block' }}>
+          Production :{' '}
+          {p.fromStock > 0 ? `${p.fromStock} ${word(p.fromStock)} déjà prête(s) + ` : ''}
+          {p.batches} fournée{p.batches > 1 ? 's' : ''}
+          {unit !== 'whole' ? ` de ${p.unitsPerBatch}` : ''}
+          {p.leftover > 0 ? ` — il restera ${p.leftover} ${word(p.leftover)}` : ''}
+        </Typography>
+      )}
+    </Box>
+  );
+}

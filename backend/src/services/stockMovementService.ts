@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { Order, IOrder } from '../models/Order';
+import { Order, IOrder, productionBatches } from '../models/Order';
 import { Ingredient } from '../models/Ingredient';
 import { StockHistory } from '../models/StockHistory';
 import { createError } from '../middleware/errorHandler';
@@ -37,12 +37,16 @@ export function orderLines(order: IOrder): ForecastLine[] {
     if (!variant) {
       continue;
     }
-    lines.push({
-      variant: variant as PopulatedVariant,
-      quantity: item.quantity,
-      clientProvidedIngredients: item.clientProvidedIngredients.map((id: any) => id.toString()),
-      label: recipe.name,
-    });
+    // fournées réellement produites (portions déjà prêtes déduites) ; anciennes commandes : quantity
+    const batches = productionBatches(item);
+    if (batches > 0) {
+      lines.push({
+        variant: variant as PopulatedVariant,
+        quantity: batches,
+        clientProvidedIngredients: item.clientProvidedIngredients.map((id: any) => id.toString()),
+        label: recipe.name,
+      });
+    }
     // emballages de l'article (si chargés) : consomment le stock comme un ingrédient
     const pack = packagingForecastLine(item.packaging || [], item.quantity, recipe.name);
     if (pack) {

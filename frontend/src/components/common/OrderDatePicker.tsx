@@ -157,7 +157,7 @@ const OrderDatePicker = ({ value, onChange, minLeadHours = 24 }: OrderDatePicker
   return (
     <Box sx={{ border: '1px solid #e0e0e0', borderRadius: 2, p: 1.5 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+        <Typography variant="subtitle2" component="p" sx={{ fontWeight: 600 }}>
           Quand souhaitez-vous votre commande ?
         </Typography>
         {loadingBlocks && <CircularProgress size={14} />}
@@ -166,6 +166,7 @@ const OrderDatePicker = ({ value, onChange, minLeadHours = 24 }: OrderDatePicker
       {/* Navigation mois */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
         <IconButton
+          aria-label="Mois précédent"
           size="small"
           onClick={() => setCalView(new Date(calView.getFullYear(), calView.getMonth() - 1, 1))}
         >
@@ -175,6 +176,7 @@ const OrderDatePicker = ({ value, onChange, minLeadHours = 24 }: OrderDatePicker
           {MONTHS[calView.getMonth()]} {calView.getFullYear()}
         </Typography>
         <IconButton
+          aria-label="Mois suivant"
           size="small"
           onClick={() => setCalView(new Date(calView.getFullYear(), calView.getMonth() + 1, 1))}
         >
@@ -238,7 +240,7 @@ const OrderDatePicker = ({ value, onChange, minLeadHours = 24 }: OrderDatePicker
                     : tod
                       ? '#fff3e0'
                       : 'transparent',
-                color: sel ? 'white' : disabled ? '#bbb' : 'text.primary',
+                color: sel ? 'white' : disabled ? '#666666' : 'text.primary',
                 textDecoration: blocked ? 'line-through' : 'none',
                 fontWeight: sel || tod ? 700 : 400,
                 fontSize: '0.8rem',
@@ -297,7 +299,7 @@ const OrderDatePicker = ({ value, onChange, minLeadHours = 24 }: OrderDatePicker
             </Select>
           </FormControl>
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-            Mariem confirmera le RDV
+            Heure confirmée avec vous par téléphone
           </Typography>
         </Box>
       )}

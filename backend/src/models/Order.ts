@@ -30,7 +30,73 @@ export interface IOrderItem {
   // Emballage choisi pour CET article (quantités pour 1 article), prix figé au choix.
   // Hors prix de la recette : s'ajoute au total de la commande.
   packaging: IOrderItemPackaging[];
+  // Vente au détail (portion / pièce). Absent sur les anciennes commandes = vente entière.
+  // quantity (ci-dessus) = tailles à préparer ; sale.quantity = ce que le client achète.
+  sale?: {
+    unit: 'whole' | 'portion' | 'piece';
+    quantity: number;
+    unitsPerRecipe: number;
+    // Remise de palier figée à la commande (prix dégressif). factor = prix remisé ÷ prix normal.
+    discount?: {
+      minQuantity: number;
+      maxQuantity: number | null;
+      type: 'percent' | 'unitPrice';
+      value: number;
+      factor: number;
+    };
+  };
+  // Production prévue (nouvelles commandes) : portions prises dans le stock de portions
+  // prêtes, fournées à produire, portions qui resteront. Absent = anciennes commandes :
+  // la production est « quantity » fournées, comme avant.
+  production?: IOrderItemProduction;
 }
+
+export interface IOrderItemProduction {
+  ordered: number;
+  fromStock: number; // prévu à la commande ; réellement pris au lancement de la préparation
+  toProduce: number;
+  batches: number; // fournées à produire : c'est ce qui consomme les ingrédients
+  unitsPerBatch: number;
+  leftover: number;
+  stockTaken?: boolean; // portions prêtes retirées du stock (lancement de la préparation)
+  leftoverStored?: number; // portions restantes rangées dans le stock (une seule fois)
+}
+
+/** Fournées qui consomment les ingrédients : plan de production, sinon quantity (anciennes commandes). */
+export const productionBatches = (item: {
+  quantity: number;
+  production?: { batches: number } | null;
+}) =>
+  item.production && Number.isFinite(item.production.batches)
+    ? item.production.batches
+    : item.quantity;
+
+/**
+ * Prix des produits d'un article (sans emballage), au millime.
+ * Au détail : prix de la taille ÷ portions vendues × portions achetées (prix précis,
+ * figé dans calculatedPrice). Sinon : prix de la taille × quantité, comme avant.
+ */
+export const itemProductTotal = (item: {
+  calculatedPrice?: { total?: number };
+  quantity: number;
+  sale?: {
+    unit: string;
+    quantity: number;
+    unitsPerRecipe: number;
+    discount?: { factor?: number } | null;
+  } | null;
+}) => {
+  const total = item.calculatedPrice?.total || 0;
+  const s = item.sale;
+  const factor = s?.discount?.factor;
+  const hasDiscount = typeof factor === 'number' && factor > 0 && factor < 1;
+  if (s && s.unitsPerRecipe > 0 && (s.unit !== 'whole' || hasDiscount)) {
+    // même ordre de calcul que le devis : ((prix ÷ unités) × facteur) × quantité, au millime
+    const unit = (total / s.unitsPerRecipe) * (hasDiscount ? factor : 1);
+    return Math.round(unit * s.quantity * 1000) / 1000;
+  }
+  return total * item.quantity;
+};
 
 export interface IOrderItemPackaging {
   packagingId: Types.ObjectId;
@@ -169,6 +235,46 @@ const orderItemSchema = new Schema<IOrderItem>(
     },
     priceSnapshot: {
       type: priceSnapshotSchema,
+      default: undefined,
+    },
+    sale: {
+      type: new Schema(
+        {
+          unit: { type: String, enum: ['whole', 'portion', 'piece'], required: true },
+          quantity: { type: Number, required: true, min: 1 },
+          unitsPerRecipe: { type: Number, required: true, min: 1 },
+          discount: {
+            type: new Schema(
+              {
+                minQuantity: { type: Number, required: true },
+                maxQuantity: { type: Number, default: null },
+                type: { type: String, enum: ['percent', 'unitPrice'], required: true },
+                value: { type: Number, required: true },
+                factor: { type: Number, required: true, min: 0, max: 1 },
+              },
+              { _id: false }
+            ),
+            default: undefined,
+          },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    production: {
+      type: new Schema(
+        {
+          ordered: { type: Number, required: true, min: 0 },
+          fromStock: { type: Number, required: true, min: 0 },
+          toProduce: { type: Number, required: true, min: 0 },
+          batches: { type: Number, required: true, min: 0 },
+          unitsPerBatch: { type: Number, required: true, min: 1 },
+          leftover: { type: Number, required: true, min: 0 },
+          stockTaken: { type: Boolean, default: false },
+          leftoverStored: { type: Number, default: 0, min: 0 },
+        },
+        { _id: false }
+      ),
       default: undefined,
     },
     packaging: {
@@ -320,7 +426,7 @@ orderSchema.pre('save', function (next) {
   if (this.isModified('items') || this.isModified('additionalFees')) {
     // produits + emballage choisi pour chaque article
     const itemsTotal = this.items.reduce((sum, item) => {
-      return sum + ((item.calculatedPrice?.total || 0) + itemPackagingCost(item)) * item.quantity;
+      return sum + itemProductTotal(item) + itemPackagingCost(item) * item.quantity;
     }, 0);
     const feesTotal = (this.additionalFees || []).reduce((sum, fee) => sum + (fee.amount || 0), 0);
     this.totalPrice = Math.round((itemsTotal + feesTotal) * 1000) / 1000;

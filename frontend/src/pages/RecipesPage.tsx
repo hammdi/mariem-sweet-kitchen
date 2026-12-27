@@ -11,6 +11,9 @@ import {
 import { Search } from '@mui/icons-material';
 import CatalogCard from '../components/catalog/CatalogCard';
 import { useCatalog } from '../components/catalog/useCatalog';
+import { useBusiness } from '../hooks/useBusiness';
+import { pub } from '../components/catalog/publicTheme';
+import { useSeo } from '../hooks/useSeo';
 import { color, font, radius } from '../theme/tokens';
 
 /** Catalogue client : photos, descriptions et prix — sans composition. */
@@ -18,6 +21,13 @@ const RecipesPage = () => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const { items, categories } = useCatalog({ search, category });
+  const business = useBusiness();
+  useSeo({
+    title: `Catalogue — gâteaux et pâtisseries faits maison | ${business.name}`,
+    description:
+      'Toutes nos créations faites maison : photos, formats et prix. Commandez en ligne, paiement en espèces à la récupération.',
+    canonicalPath: '/catalogue',
+  });
 
   return (
     <Box sx={{ bgcolor: color.bg, minHeight: '70vh' }}>
@@ -28,7 +38,7 @@ const RecipesPage = () => {
         }}
       >
         <Container maxWidth="lg">
-          <Typography variant="overline" sx={{ color: color.primaryDark }}>
+          <Typography variant="overline" sx={{ color: pub.accent }}>
             Fait maison, sur commande
           </Typography>
           <Typography
@@ -38,7 +48,7 @@ const RecipesPage = () => {
             Notre catalogue
           </Typography>
           <Typography sx={{ color: color.inkSoft, mt: 1, maxWidth: 560 }}>
-            Choisissez votre création, sa taille et la date : Mariem vous rappelle pour confirmer.
+            Choisissez votre création, son format et la date : nous vous rappelons pour confirmer.
           </Typography>
           <TextField
             placeholder="Rechercher une création…"
@@ -115,7 +125,9 @@ const RecipesPage = () => {
                   sx={{ height: 360, borderRadius: `${radius.xl}px` }}
                 />
               ))
-            : items.map((item) => <CatalogCard key={item._id} item={item} />)}
+            : items.map((item, i) => (
+                <CatalogCard key={item._id} item={item} headingLevel="h2" priority={i < 3} />
+              ))}
         </Box>
 
         {items !== null && items.length === 0 && (

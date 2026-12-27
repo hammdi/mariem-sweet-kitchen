@@ -72,6 +72,8 @@ export default function Slideshow({
         <Box
           key={i}
           aria-hidden={i !== index}
+          // diapositive cachée : ni clic ni tabulation (accessibilité)
+          {...(i !== index ? { inert: '' } : {})}
           aria-roledescription="diapositive"
           sx={{
             position: 'absolute',
@@ -101,30 +103,36 @@ export default function Slideshow({
         <Box
           sx={{
             position: 'absolute',
-            bottom: 14,
+            bottom: 6,
             left: 0,
             right: 0,
             display: 'flex',
             justifyContent: 'center',
-            gap: 0.75,
+            gap: 0,
             zIndex: 2,
           }}
         >
           {slides.map((_, i) => (
+            // zone de clic 32 × 32 px (cible tactile suffisante), point visible au centre
             <ButtonBase
               key={i}
               aria-label={`Diapositive ${i + 1} sur ${count}`}
               aria-current={i === index}
               onClick={() => go(i)}
-              sx={{
-                width: i === index ? 22 : 8,
-                height: 8,
-                borderRadius: 8,
-                bgcolor: i === index ? '#fff' : 'rgba(255,255,255,0.55)',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
-                transition: 'width 250ms ease, background-color 250ms ease',
-              }}
-            />
+              sx={{ width: i === index ? 40 : 32, height: 32, borderRadius: 16 }}
+            >
+              <Box
+                component="span"
+                sx={{
+                  width: i === index ? 22 : 8,
+                  height: 8,
+                  borderRadius: 8,
+                  bgcolor: i === index ? '#fff' : 'rgba(255,255,255,0.7)',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
+                  transition: 'width 250ms ease, background-color 250ms ease',
+                }}
+              />
+            </ButtonBase>
           ))}
         </Box>
       )}

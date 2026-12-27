@@ -129,9 +129,41 @@ async function salesFacet(from: Date, to: Date, unit: Bucket, timezone: string) 
             $group: {
               _id: '$items.recipeId',
               quantity: { $sum: '$items.quantity' },
+              // même règle que itemProductTotal (Order) : au détail, prix ÷ portions × facteur de remise × achetées
               revenue: {
                 $sum: {
-                  $multiply: [{ $ifNull: ['$items.calculatedPrice.total', 0] }, '$items.quantity'],
+                  $cond: [
+                    {
+                      $and: [
+                        { $ifNull: ['$items.sale.unit', false] },
+                        {
+                          $or: [
+                            { $ne: ['$items.sale.unit', 'whole'] },
+                            { $gt: [{ $ifNull: ['$items.sale.discount.factor', 0] }, 0] },
+                          ],
+                        },
+                      ],
+                    },
+                    {
+                      // remise de palier : × facteur figé sur l'article
+                      $multiply: [
+                        {
+                          $divide: [
+                            { $ifNull: ['$items.calculatedPrice.total', 0] },
+                            '$items.sale.unitsPerRecipe',
+                          ],
+                        },
+                        { $ifNull: ['$items.sale.discount.factor', 1] },
+                        '$items.sale.quantity',
+                      ],
+                    },
+                    {
+                      $multiply: [
+                        { $ifNull: ['$items.calculatedPrice.total', 0] },
+                        '$items.quantity',
+                      ],
+                    },
+                  ],
                 },
               },
             },

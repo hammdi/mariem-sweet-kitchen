@@ -29,6 +29,15 @@ import {
   CircularProgress,
 } from '@mui/material';
 import { Add, Delete, ContentCopy, Close, CloudUpload } from '@mui/icons-material';
+import VariantSaleEditor, {
+  FinishedInfo,
+  VariantCost,
+  saleDraftError,
+  saleDraftFrom,
+  saleToBody,
+} from '../../components/admin/VariantSaleEditor';
+import { belowCost } from '../../utils/salePricing';
+import { color } from '../../theme/tokens';
 
 const emptyVariant = () => ({
   sizeName: '',
@@ -39,9 +48,9 @@ const emptyVariant = () => ({
   weightGrams: '' as number | '',
   dimensions: '',
   saleMode: '',
+  sale: saleDraftFrom(undefined, 1),
 });
 
-const SALE_MODES = ['À la pièce', 'À la part', 'Au kg', 'Boîte de 6', 'Boîte de 12'];
 const RECOMMENDATION_IDEAS = [
   'À conserver au frais',
   'À consommer dans les 3 jours',
@@ -74,6 +83,16 @@ const RecipeFormPage = () => {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [summary, setSummary] = useState('');
+  const [leadTimeHours, setLeadTimeHours] = useState<number | ''>('');
+  // prix calculé de chaque taille (recette enregistrée) : aperçu du prix client
+  const [variantPrices, setVariantPrices] = useState<(number | null)[]>([]);
+  // coût de revient + marge de chaque taille enregistrée (explication du prix, remises)
+  const [variantCosts, setVariantCosts] = useState<(VariantCost | null)[]>([]);
+  // portions déjà prêtes (stock de produits finis) des tailles enregistrées
+  const [finishedStock, setFinishedStock] = useState<
+    { sizeName: string; units: number; updatedAt: string | null }[]
+  >([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [variants, setVariants] = useState([emptyVariant()]);
   const [images, setImages] = useState<string[]>([]);
@@ -101,6 +120,21 @@ const RecipeFormPage = () => {
     load();
   }, []);
 
+  /** Portions prêtes d'une taille, seulement si elle est déjà enregistrée sous ce nom. */
+  const finishedFor = (vIdx: number, sizeName: string): FinishedInfo | null => {
+    const saved = finishedStock[vIdx];
+    if (!id || !saved || saved.sizeName !== sizeName) return null;
+    return {
+      units: saved.units,
+      updatedAt: saved.updatedAt,
+      onSave: async (units: number) => {
+        const res = await api.put(`/finished-stock/${id}/${vIdx}`, { units });
+        setFinishedStock(res.data.data?.sizes || []);
+        toast.success('Comptage enregistré');
+      },
+    };
+  };
+
   // Charger recette si edit
   useEffect(() => {
     if (!id) return;
@@ -110,6 +144,31 @@ const RecipeFormPage = () => {
         const r = res.data.data?.recipe;
         setName(r.name);
         setDescription(r.description);
+        setSummary(r.summary || '');
+        setLeadTimeHours(r.leadTimeHours ?? '');
+        api
+          .get('/prices/catalog')
+          .then((p) => {
+            const rows = p.data.data?.prices?.[id!] || [];
+            setVariantPrices(rows.map((x: any) => x.total ?? null));
+            setVariantCosts(
+              rows.map((x: any) =>
+                typeof x.total === 'number' && typeof x.cost === 'number'
+                  ? {
+                      total: x.total,
+                      cost: x.cost,
+                      margin: x.margin,
+                      marginPercent: x.marginPercent,
+                    }
+                  : null
+              )
+            );
+          })
+          .catch(() => undefined);
+        api
+          .get(`/finished-stock/${id}`)
+          .then((f) => setFinishedStock(f.data.data?.sizes || []))
+          .catch(() => undefined);
         setCategories(r.categories || []);
         setImages(r.images || []);
         setRecommendations(r.recommendations || []);
@@ -120,6 +179,7 @@ const RecipeFormPage = () => {
             weightGrams: v.weightGrams ?? '',
             dimensions: v.dimensions || '',
             saleMode: v.saleMode || '',
+            sale: saleDraftFrom(v.sale, v.portions),
             ingredients: v.ingredients.map((i: any) => ({
               ingredientId:
                 typeof i.ingredientId === 'object' ? i.ingredientId._id : i.ingredientId,
@@ -154,6 +214,7 @@ const RecipeFormPage = () => {
         ...emptyVariant(),
         portions: last.portions,
         saleMode: last.saleMode,
+        sale: { ...last.sale }, // même façon de vendre que la taille précédente
         ingredients: last.ingredients.map((i) => ({ ...i })),
         appliances: last.appliances.map((a) => ({ ...a })),
       },
@@ -242,12 +303,28 @@ const RecipeFormPage = () => {
         }
       }
     }
+    // Prix dégressifs : paliers cohérents, jamais de vente à perte
+    for (const [i, v] of variants.entries()) {
+      const err = saleDraftError(v.sale, v.sizeName);
+      if (err) {
+        toast.error(err);
+        return;
+      }
+      const c = variantCosts[i];
+      const per = v.sale.unit === 'whole' ? 1 : Number(v.sale.unitsPerRecipe) || v.portions || 1;
+      if (c && belowCost(v.sale.tiers, c.total / per, c.cost / per)) {
+        toast.error(`Taille "${v.sizeName}" : un prix dégressif est sous le coût de revient`);
+        return;
+      }
+    }
 
     setSaving(true);
     try {
       const body = {
         name,
         description,
+        summary: summary.trim(),
+        leadTimeHours: leadTimeHours === '' ? null : leadTimeHours,
         categories,
         images,
         recommendations: recommendations.map((x) => x.trim()).filter(Boolean),
@@ -256,6 +333,7 @@ const RecipeFormPage = () => {
           weightGrams: v.weightGrams === '' ? undefined : Number(v.weightGrams),
           dimensions: v.dimensions.trim(),
           saleMode: v.saleMode.trim(),
+          sale: saleToBody(v.sale, v.portions),
         })),
       };
       if (isEdit) {
@@ -376,12 +454,32 @@ const RecipeFormPage = () => {
               <Grid item xs={12}>
                 <TextField
                   fullWidth
+                  label="Description courte"
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value.slice(0, 200))}
+                  helperText={`Cartes du catalogue et résultats Google (${summary.length}/200). Vide : la première phrase de la description.`}
+                  sx={{ mb: 2 }}
+                />
+                <TextField
+                  fullWidth
                   multiline
                   rows={3}
-                  label="Description"
+                  label="Description détaillée"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  helperText="Affichée dans le catalogue client, avec les photos"
+                  helperText="Affichée sur la fiche de la création, avec les photos"
+                  sx={{ mb: 2 }}
+                />
+                <TextField
+                  label="Délai de préparation (heures, facultatif)"
+                  value={leadTimeHours}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value.replace(/\D/g, ''), 10);
+                    setLeadTimeHours(Number.isFinite(n) ? n : '');
+                  }}
+                  inputProps={{ inputMode: 'numeric' }}
+                  helperText="Annoncé au client (ex : 48 = 2 jours). Vide : le délai général des paramètres."
+                  sx={{ maxWidth: 360 }}
                 />
               </Grid>
               <Grid item xs={12}>
@@ -544,6 +642,9 @@ const RecipeFormPage = () => {
                 )}
               </Box>
 
+              <Typography variant="overline" sx={{ color: color.inkSoft, display: 'block' }}>
+                Recette — production
+              </Typography>
               <Grid container spacing={2} sx={{ mb: 3 }}>
                 <Grid item xs={12} md={6}>
                   <TextField
@@ -563,14 +664,21 @@ const RecipeFormPage = () => {
                     onChange={(e) => updateVariant(vIdx, 'portions', parseInt(e.target.value) || 1)}
                   />
                 </Grid>
-                <Grid item xs={12}>
-                  <Typography variant="subtitle2" sx={{ mt: 0.5 }}>
-                    Pour le catalogue client
-                  </Typography>
-                </Grid>
-                <Grid item xs={6} md={3}>
+              </Grid>
+
+              {/* Vente (commercial) : distincte de la recette */}
+              <Box sx={{ mb: 3 }}>
+                <VariantSaleEditor
+                  value={variant.sale}
+                  onChange={(sale) => updateVariant(vIdx, 'sale', sale)}
+                  sizeName={variant.sizeName}
+                  portions={variant.portions}
+                  variantPrice={variantPrices[vIdx] ?? null}
+                  variantCost={variantCosts[vIdx] ?? null}
+                  finished={finishedFor(vIdx, variant.sizeName)}
+                />
+                <Box sx={{ display: 'flex', gap: 2, mt: 1.5, flexWrap: 'wrap' }}>
                   <TextField
-                    fullWidth
                     size="small"
                     label="Poids (g)"
                     value={variant.weightGrams}
@@ -579,44 +687,23 @@ const RecipeFormPage = () => {
                       const n = parseInt(e.target.value.replace(/\D/g, ''));
                       updateVariant(vIdx, 'weightGrams', Number.isFinite(n) ? n : '');
                     }}
+                    sx={{ width: 140 }}
                   />
-                </Grid>
-                <Grid item xs={6} md={3}>
                   <TextField
-                    fullWidth
                     size="small"
                     label="Taille / dimensions"
                     placeholder="Ø 20 cm"
                     value={variant.dimensions}
                     inputProps={{ maxLength: 40 }}
                     onChange={(e) => updateVariant(vIdx, 'dimensions', e.target.value)}
+                    sx={{ width: 200 }}
                   />
-                </Grid>
-                <Grid item xs={12} md={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="Façon de vente"
-                    placeholder="À la pièce, Boîte de 6…"
-                    value={variant.saleMode}
-                    inputProps={{ maxLength: 40 }}
-                    onChange={(e) => updateVariant(vIdx, 'saleMode', e.target.value)}
-                  />
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
-                    {SALE_MODES.map((m) => (
-                      <Chip
-                        key={m}
-                        size="small"
-                        label={m}
-                        variant={variant.saleMode === m ? 'filled' : 'outlined'}
-                        color={variant.saleMode === m ? 'primary' : 'default'}
-                        onClick={() => updateVariant(vIdx, 'saleMode', m)}
-                      />
-                    ))}
-                  </Box>
-                </Grid>
-              </Grid>
+                </Box>
+              </Box>
 
+              <Typography variant="overline" sx={{ color: color.inkSoft, display: 'block' }}>
+                Recette — ingrédients et machines
+              </Typography>
               {/* Ingredients */}
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
                 Ingrédients

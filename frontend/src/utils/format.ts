@@ -1,7 +1,19 @@
 import type { ClientType, PurchaseSourceType } from '../types/admin';
 
+/**
+ * Arrondi d'AFFICHAGE au plus proche, moitié vers le haut : 75.175 → « 75.18 »
+ * (toFixed seul donnerait 75.17 à cause de l'écriture binaire des nombres).
+ * Les montants enregistrés ne changent pas (au millime).
+ */
+export const roundForDisplay = (n: number, digits = 2) => {
+  const f = 10 ** digits;
+  return (Math.sign(n) * Math.round(Math.abs(n) * f + 1e-6)) / f;
+};
+
 export const formatDT = (n: number | null | undefined, digits = 2): string =>
-  n === null || n === undefined || isNaN(n) ? '—' : `${n.toFixed(digits)} DT`;
+  n === null || n === undefined || isNaN(n)
+    ? '—'
+    : `${roundForDisplay(n, digits).toFixed(digits)} DT`;
 
 // Quantite lisible : 0.8000001 → "0.8"
 export const formatQty = (n: number): string => String(parseFloat(n.toFixed(3)));

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
   Box,
+  Breadcrumbs,
   Button,
   ButtonBase,
   Card,
@@ -13,11 +14,12 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  Link,
   Skeleton,
   TextField,
   Typography,
 } from '@mui/material';
-import { Add, ArrowBack, CheckCircle, Remove, ShoppingBag, WhatsApp } from '@mui/icons-material';
+import { Add, CheckCircle, Remove, Schedule, ShoppingBag, WhatsApp } from '@mui/icons-material';
 import api from '../services/api';
 import OrderDatePicker from '../components/common/OrderDatePicker';
 import Slideshow from '../components/catalog/Slideshow';
@@ -25,26 +27,172 @@ import CatalogCard, { CatalogPhoto } from '../components/catalog/CatalogCard';
 import { useCatalog } from '../components/catalog/useCatalog';
 import {
   CatalogItem,
+  PublicTier,
+  SaleUnit,
+  clampQuantity,
   formatPrice,
-  fromPrice,
+  priceForQuantity,
+  tierRangeText,
+  fromPriceText,
+  leadTimeText,
+  priceWithUnit,
+  productPath,
+  saleFormats,
+  UNIT_LABELS,
   variantFacts,
-  WHATSAPP_URL,
+  whatsappUrl,
 } from '../components/catalog/catalog';
+import { pub } from '../components/catalog/publicTheme';
+import { useBusiness } from '../hooks/useBusiness';
+import { useSeo } from '../hooks/useSeo';
 import { color, font, radius } from '../theme/tokens';
 
-/** Fiche d'une création : photos, description, conseils, tailles, prix et commande. */
+const qtyLabel = (unit: 'whole' | 'portion' | 'piece', q: number) =>
+  unit === 'whole' ? `× ${q}` : `${q} ${q > 1 ? UNIT_LABELS[unit].many : UNIT_LABELS[unit].one}`;
+
+const countText = (unit: SaleUnit, q: number) =>
+  unit === 'whole'
+    ? `${q} ${q > 1 ? 'entiers' : 'entier'}`
+    : `${q} ${q > 1 ? UNIT_LABELS[unit].many : UNIT_LABELS[unit].one}`;
+
+/**
+ * Prix dégressifs : une ligne par tranche (prix normal d'abord), la tranche de la
+ * quantité choisie en évidence, et combien il manque pour la tranche suivante.
+ * Seuls les paliers réellement appliqués par le serveur sont publiés.
+ */
+function TierTable({
+  unit,
+  minQuantity,
+  normalUnitPrice,
+  tiers,
+  quantity,
+  step,
+}: {
+  unit: SaleUnit;
+  minQuantity: number;
+  normalUnitPrice: number;
+  tiers: PublicTier[];
+  quantity: number;
+  step: number;
+}) {
+  const rows: { key: string; range: string; price: number; off: number | null; active: boolean }[] =
+    [];
+  const first = tiers[0];
+  if (first && first.minQuantity > minQuantity) {
+    const normalRange = { minQuantity, maxQuantity: first.minQuantity - 1 };
+    rows.push({
+      key: 'normal',
+      range: tierRangeText(normalRange, unit),
+      price: normalUnitPrice,
+      off: null,
+      active: quantity < first.minQuantity,
+    });
+  }
+  for (const t of tiers) {
+    rows.push({
+      key: `${t.minQuantity}`,
+      range: tierRangeText(t, unit),
+      price: t.unitSalePrice,
+      off: t.percentOff,
+      active: quantity >= t.minQuantity && (t.maxQuantity === null || quantity <= t.maxQuantity),
+    });
+  }
+  const next = tiers.find((t) => t.minQuantity > quantity);
+  // quantité commandable la plus proche du seuil suivant (minimum + pas)
+  const reach = next
+    ? Math.max(
+        next.minQuantity,
+        minQuantity + Math.ceil((next.minQuantity - minQuantity) / step) * step
+      )
+    : null;
+  return (
+    <Box sx={{ mt: 2 }} data-testid="tier-table">
+      <Typography component="h3" sx={{ fontWeight: 700, fontSize: '0.98rem', mb: 0.75 }}>
+        Prix dégressifs
+      </Typography>
+      <Box
+        component="ul"
+        sx={{
+          listStyle: 'none',
+          p: 0,
+          m: 0,
+          border: `1px solid ${color.border}`,
+          borderRadius: `${radius.md}px`,
+          overflow: 'hidden',
+        }}
+      >
+        {rows.map((row, i) => (
+          <Box
+            component="li"
+            key={row.key}
+            aria-current={row.active ? 'true' : undefined}
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'baseline',
+              gap: 1,
+              px: 1.5,
+              py: 1,
+              borderTop: i ? `1px solid ${color.border}` : 'none',
+              bgcolor: row.active ? color.successSoft : 'transparent',
+              fontWeight: row.active ? 700 : 400,
+            }}
+          >
+            <Typography sx={{ fontWeight: 'inherit' }}>
+              {row.range}
+              {row.active && ' '}
+              {row.active && (
+                <Typography
+                  component="span"
+                  sx={{ ml: 1, fontSize: '0.8rem', color: color.successDark }}
+                >
+                  ✓ votre quantité
+                </Typography>
+              )}
+            </Typography>
+            <Typography sx={{ fontWeight: 'inherit', whiteSpace: 'nowrap' }}>
+              {priceWithUnit(row.price, unit)}
+              {row.off !== null && ' '}
+              {row.off !== null && (
+                <Typography
+                  component="span"
+                  sx={{ ml: 0.75, color: color.successDark, fontWeight: 700 }}
+                >
+                  −{String(row.off).replace('.', ',')} %
+                </Typography>
+              )}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+      {next && reach !== null && (
+        <Typography variant="body2" sx={{ mt: 0.75, color: color.inkSoft }}>
+          À partir de {countText(unit, reach)} : {priceWithUnit(next.unitSalePrice, unit)}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * Fiche d'une création : photos, description, conseils, formats de vente
+ * (portion, pièce, entier…), quantité, total en direct et commande.
+ */
 const RecipeDetailPage = () => {
-  const { id } = useParams();
+  const { slug } = useParams();
   const navigate = useNavigate();
+  const business = useBusiness();
   const [item, setItem] = useState<CatalogItem | null>(null);
-  const [selected, setSelected] = useState(0);
+  const [defaultLead, setDefaultLead] = useState<number | null>(null);
+  const [formatKey, setFormatKey] = useState('');
+  const [quantity, setQuantity] = useState(1);
+  const [qtyText, setQtyText] = useState('1');
   const [orderOpen, setOrderOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<{ orderNumber?: number } | null>(null);
   const [form, setForm] = useState({
     clientName: '',
     clientPhone: '',
-    quantity: 1,
     requestedDate: '',
     notes: '',
   });
@@ -53,20 +201,47 @@ const RecipeDetailPage = () => {
   useEffect(() => {
     let alive = true;
     setItem(null);
-    setSelected(0);
     api
-      .get(`/catalog/${id}`)
-      .then((res) => alive && setItem(res.data.data.item))
-      .catch(() => alive && navigate('/recipes'));
+      .get(`/catalog/${slug}`)
+      .then((res) => {
+        if (!alive) return;
+        const it: CatalogItem = res.data.data.item;
+        setDefaultLead(res.data.data.defaultLeadTimeHours ?? null);
+        // ancienne adresse (identifiant) : vers l'adresse lisible
+        if (it.slug && slug !== it.slug) navigate(productPath(it), { replace: true });
+        setItem(it);
+        const first = saleFormats(it)[0];
+        setFormatKey(first?.key || '');
+        setQuantity(first?.minQuantity || 1);
+        setQtyText(String(first?.minQuantity || 1));
+      })
+      .catch(() => alive && navigate('/catalogue', { replace: true }));
     window.scrollTo({ top: 0 });
     return () => {
       alive = false;
     };
-  }, [id, navigate]);
+  }, [slug, navigate]);
+
+  const formats = useMemo(() => (item ? saleFormats(item) : []), [item]);
+  const format = formats.find((f) => f.key === formatKey) || formats[0];
+  const qp = format ? priceForQuantity(format, quantity) : null; // remise de palier comprise
+  const total = qp ? qp.total : null;
+  const priceText = item ? fromPriceText(item) : null;
+
+  useSeo({
+    title: item
+      ? `${item.name}${priceText ? ` — ${priceText.replace('À partir', 'à partir')}` : ''} | ${business.name}`
+      : business.name,
+    description: item ? item.summary || item.description : undefined,
+    canonicalPath: item ? productPath(item) : undefined,
+    image: item?.images.find((u) => !u.endsWith('.svg')),
+  });
 
   if (!item) {
     return (
-      <Container maxWidth="lg" sx={{ py: 4 }}>
+      // Hauteur d'écran pendant le chargement : le pied de page reste hors de la vue
+      // et ne « saute » pas quand la fiche arrive (CLS).
+      <Container maxWidth="lg" sx={{ py: 4, minHeight: '100vh' }}>
         <Skeleton variant="text" width={180} />
         <Box
           sx={{
@@ -80,7 +255,6 @@ const RecipeDetailPage = () => {
           <Box>
             <Skeleton variant="text" height={60} />
             <Skeleton variant="text" />
-            <Skeleton variant="text" />
             <Skeleton variant="rounded" height={140} sx={{ mt: 2 }} />
           </Box>
         </Box>
@@ -88,20 +262,43 @@ const RecipeDetailPage = () => {
     );
   }
 
-  const variant = item.variants[selected] || item.variants[0];
-  const price = variant?.price ?? null;
-  const showPrice = fromPrice(item) !== null;
-  const total = price !== null ? price * form.quantity : null;
+  const lead = leadTimeText(item.leadTimeHours ?? defaultLead);
   const others = (related || []).filter((r) => r._id !== item._id).slice(0, 3);
+  const wa = whatsappUrl(
+    business.whatsapp,
+    `Bonjour, je suis intéressé(e) par « ${item.name} »${format ? ` (${format.title})` : ''}.`
+  );
+
+  const pickFormat = (key: string) => {
+    const f = formats.find((x) => x.key === key);
+    if (!f) return;
+    setFormatKey(key);
+    setQuantity(f.minQuantity);
+    setQtyText(String(f.minQuantity));
+  };
+  const changeQty = (q: number) => {
+    if (!format) return;
+    const next = clampQuantity(format, q);
+    setQuantity(next);
+    setQtyText(String(next));
+  };
 
   const sendOrder = async () => {
+    if (!format) return;
     setSending(true);
     try {
       const res = await api.post('/orders', {
         clientName: form.clientName.trim(),
         clientPhone: form.clientPhone.trim(),
         requestedDate: form.requestedDate ? new Date(form.requestedDate).toISOString() : null,
-        items: [{ recipeId: item._id, variantIndex: selected, quantity: form.quantity }],
+        items: [
+          {
+            recipeId: item._id,
+            variantIndex: format.variantIndex,
+            saleUnit: format.unit,
+            saleQuantity: quantity,
+          },
+        ],
         notes: form.notes,
       });
       setDone({ orderNumber: res.data.data?.order?.orderNumber });
@@ -114,9 +311,17 @@ const RecipeDetailPage = () => {
   return (
     <Box sx={{ bgcolor: color.bg }}>
       <Container maxWidth="lg" sx={{ py: { xs: 2.5, md: 4 } }}>
-        <Button startIcon={<ArrowBack />} onClick={() => navigate('/recipes')} sx={{ mb: 2 }}>
-          Retour au catalogue
-        </Button>
+        <Breadcrumbs aria-label="Fil d’Ariane" sx={{ mb: 2, fontSize: '0.9rem' }}>
+          <Link component={RouterLink} to="/" underline="hover" color="inherit">
+            Accueil
+          </Link>
+          <Link component={RouterLink} to="/catalogue" underline="hover" color="inherit">
+            Catalogue
+          </Link>
+          <Typography component="span" sx={{ color: color.ink, fontSize: 'inherit' }}>
+            {item.name}
+          </Typography>
+        </Breadcrumbs>
 
         <Box
           sx={{
@@ -126,7 +331,7 @@ const RecipeDetailPage = () => {
             alignItems: 'start',
           }}
         >
-          {/* Photos qui défilent */}
+          {/* Photos */}
           <Box
             sx={{
               borderRadius: `${radius.xl}px`,
@@ -141,7 +346,12 @@ const RecipeDetailPage = () => {
                 height={{ xs: 340, sm: 440, md: 540 }}
                 interval={3800}
                 slides={item.images.map((src, i) => (
-                  <CatalogPhoto key={src} src={src} alt={`${item.name} — photo ${i + 1}`} />
+                  <CatalogPhoto
+                    key={src}
+                    src={src}
+                    alt={`${item.name} — photo ${i + 1} sur ${item.images.length}`}
+                    priority={i === 0}
+                  />
                 ))}
               />
             ) : (
@@ -151,10 +361,10 @@ const RecipeDetailPage = () => {
             )}
           </Box>
 
-          {/* Présentation */}
+          {/* Présentation et commande */}
           <Box>
             {item.categories.length > 0 && (
-              <Typography variant="overline" sx={{ color: color.primaryDark }}>
+              <Typography variant="overline" sx={{ color: pub.accent }}>
                 {item.categories.join(' · ')}
               </Typography>
             )}
@@ -169,23 +379,27 @@ const RecipeDetailPage = () => {
             >
               {item.name}
             </Typography>
-            {price !== null && (
+            {format && format.unitPrice !== null && (
               <Typography
-                sx={{ mt: 1, fontSize: '1.6rem', fontWeight: 800, color: color.primaryDark }}
+                sx={{ mt: 1, fontSize: '1.6rem', fontWeight: 800, color: pub.accent }}
+                data-testid="unit-price"
               >
-                {formatPrice(price)}
-                <Typography
-                  component="span"
-                  sx={{ ml: 1, fontSize: '1rem', color: color.inkSoft, fontWeight: 500 }}
-                >
-                  {variant.sizeName}
-                </Typography>
+                {priceWithUnit(format.unitPrice, format.unit)}
               </Typography>
             )}
-            {item.description && (
-              <Typography
-                sx={{ mt: 2, color: color.inkSoft, fontSize: '1.05rem', lineHeight: 1.7 }}
-              >
+            {format && format.tiers.length > 0 && (
+              <Typography sx={{ mt: 0.5, color: color.successDark, fontWeight: 700 }}>
+                Prix dégressif : {priceWithUnit(format.tiers[0].unitSalePrice, format.unit)} dès{' '}
+                {countText(format.unit, format.tiers[0].minQuantity)}
+              </Typography>
+            )}
+            {item.summary && (
+              <Typography sx={{ mt: 1.5, fontSize: '1.08rem', color: color.ink }}>
+                {item.summary}
+              </Typography>
+            )}
+            {item.description && item.description !== item.summary && (
+              <Typography sx={{ mt: 1.5, color: color.inkSoft, lineHeight: 1.7 }}>
                 {item.description}
               </Typography>
             )}
@@ -201,25 +415,30 @@ const RecipeDetailPage = () => {
                     key={r}
                     sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}
                   >
-                    <CheckCircle sx={{ fontSize: 20, color: color.success, mt: '2px' }} />
+                    <CheckCircle sx={{ fontSize: 20, color: color.successDark, mt: '2px' }} />
                     <Typography>{r}</Typography>
                   </Box>
                 ))}
               </Box>
             )}
 
-            {/* Tailles */}
-            <Typography sx={{ fontWeight: 700, mt: 3, mb: 1.25 }}>
-              {item.variants.length > 1 ? 'Choisissez la taille' : 'Taille'}
+            {/* Formats */}
+            <Typography
+              component="h2"
+              sx={{ fontWeight: 700, fontSize: '1.05rem', mt: 3, mb: 1.25 }}
+            >
+              {formats.length > 1 ? 'Choisissez le format' : 'Format'}
             </Typography>
-            <Box sx={{ display: 'grid', gap: 1.25 }}>
-              {item.variants.map((v, i) => {
-                const active = i === selected;
+            <Box sx={{ display: 'grid', gap: 1.25 }} role="radiogroup" aria-label="Format">
+              {formats.map((f) => {
+                const v = item.variants[f.variantIndex];
+                const active = f.key === format?.key;
                 return (
                   <ButtonBase
-                    key={v.sizeName + i}
-                    aria-pressed={active}
-                    onClick={() => setSelected(i)}
+                    key={f.key}
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => pickFormat(f.key)}
                     sx={{
                       justifyContent: 'space-between',
                       alignItems: 'center',
@@ -227,72 +446,203 @@ const RecipeDetailPage = () => {
                       p: 1.75,
                       textAlign: 'left',
                       borderRadius: `${radius.lg}px`,
-                      border: `2px solid ${active ? color.primary : color.border}`,
+                      border: `2px solid ${active ? color.primary : color.borderStrong}`,
                       bgcolor: active ? color.primarySoft : color.surface,
                       transition: 'border-color 200ms ease, background-color 200ms ease',
                     }}
                   >
                     <Box>
-                      <Typography sx={{ fontWeight: 700 }}>{v.sizeName}</Typography>
+                      <Typography sx={{ fontWeight: 700 }}>
+                        {f.title}
+                        {item.variants.length > 1 && f.unit !== 'whole' ? ` — ${v.sizeName}` : ''}
+                      </Typography>
                       <Typography variant="body2" sx={{ color: color.inkSoft }}>
                         {variantFacts(v).join(' · ')}
+                        {f.unit !== 'whole' && f.minQuantity > 1
+                          ? ` · minimum ${f.minQuantity}`
+                          : ''}
                       </Typography>
                     </Box>
-                    <Typography
-                      sx={{ fontWeight: 800, whiteSpace: 'nowrap', color: color.primaryDark }}
-                    >
-                      {v.price !== null ? formatPrice(v.price) : showPrice ? '—' : 'Sur demande'}
+                    <Typography sx={{ fontWeight: 800, whiteSpace: 'nowrap', color: pub.accent }}>
+                      {f.unitPrice !== null
+                        ? priceWithUnit(f.unitPrice, f.unit)
+                        : 'Prix sur demande'}
                     </Typography>
                   </ButtonBase>
                 );
               })}
             </Box>
 
-            {/* Date et commande */}
-            <Card sx={{ p: { xs: 2, md: 2.5 }, mt: 3 }} data-testid="order-card">
-              <OrderDatePicker
-                value={form.requestedDate}
-                onChange={(v: string) => setForm({ ...form, requestedDate: v })}
-              />
-              <Box sx={{ display: 'grid', gap: 1.25, mt: 2 }}>
-                <Button
-                  variant="contained"
-                  size="large"
-                  startIcon={<ShoppingBag />}
-                  disabled={!form.requestedDate}
-                  onClick={() => {
-                    setDone(null);
-                    setOrderOpen(true);
-                  }}
-                  sx={{ py: 1.4 }}
-                >
-                  {form.requestedDate ? 'Commander' : 'Choisissez une date pour commander'}
-                </Button>
-                <Button
-                  variant="outlined"
-                  size="large"
-                  startIcon={<WhatsApp />}
-                  href={WHATSAPP_URL(
-                    `Bonjour Mariem, je suis intéressé(e) par « ${item.name} » (${variant.sizeName}).`
+            {format && (
+              <Card sx={{ p: { xs: 2, md: 2.5 }, mt: 2.5 }} data-testid="order-card">
+                {/* Quantité et total */}
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                  <Typography component="label" htmlFor="qty" sx={{ fontWeight: 700, flex: 1 }}>
+                    Quantité
+                    <Typography
+                      component="span"
+                      variant="body2"
+                      sx={{ display: 'block', color: color.inkSoft, fontWeight: 400 }}
+                    >
+                      {format.unit === 'whole'
+                        ? format.title
+                        : `En ${UNIT_LABELS[format.unit].many}${format.step > 1 ? `, par ${format.step}` : ''}`}
+                    </Typography>
+                  </Typography>
+                  <IconButton
+                    aria-label="Diminuer la quantité"
+                    disabled={quantity <= format.minQuantity}
+                    onClick={() => changeQty(quantity - format.step)}
+                    sx={{ border: `1px solid ${color.borderStrong}`, width: 44, height: 44 }}
+                  >
+                    <Remove />
+                  </IconButton>
+                  <TextField
+                    id="qty"
+                    value={qtyText}
+                    onChange={(e) => setQtyText(e.target.value.replace(/\D/g, ''))}
+                    onBlur={() => changeQty(parseInt(qtyText, 10))}
+                    inputProps={{
+                      inputMode: 'numeric',
+                      readOnly: !format.customQuantity,
+                      style: { textAlign: 'center', width: 48, fontWeight: 700 },
+                      'aria-label': 'Quantité',
+                    }}
+                    size="small"
+                  />
+                  <IconButton
+                    aria-label="Augmenter la quantité"
+                    onClick={() => changeQty(quantity + format.step)}
+                    sx={{ border: `1px solid ${color.borderStrong}`, width: 44, height: 44 }}
+                  >
+                    <Add />
+                  </IconButton>
+                </Box>
+                {format.tiers.length > 0 && format.unitPrice !== null && (
+                  <TierTable
+                    unit={format.unit}
+                    minQuantity={format.minQuantity}
+                    normalUnitPrice={format.unitPrice}
+                    tiers={format.tiers}
+                    quantity={quantity}
+                    step={format.step}
+                  />
+                )}
+                {total !== null && qp && (
+                  <Box
+                    sx={{
+                      mt: 2,
+                      p: 1.5,
+                      borderRadius: `${radius.md}px`,
+                      bgcolor: color.primarySoft,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'baseline',
+                      gap: 1,
+                      flexWrap: 'wrap',
+                    }}
+                    data-testid="order-total"
+                  >
+                    <Typography sx={{ color: color.ink }}>
+                      {qtyLabel(format.unit, quantity)} ×{' '}
+                      {qp.tier && (
+                        <Box
+                          component="s"
+                          sx={{ color: color.inkSoft, mr: 0.5 }}
+                          aria-label={`au lieu de ${formatPrice(qp.normalUnitPrice)}`}
+                        >
+                          {formatPrice(qp.normalUnitPrice)}
+                        </Box>
+                      )}
+                      {qp.tier && ' '}
+                      {formatPrice(qp.unitPrice)}
+                    </Typography>
+                    <Box sx={{ textAlign: 'right' }}>
+                      {qp.tier && (
+                        <Typography
+                          component="s"
+                          sx={{ display: 'block', color: color.inkSoft, fontSize: '0.9rem' }}
+                          aria-label={`au lieu de ${formatPrice(qp.normalTotal)}`}
+                        >
+                          {formatPrice(qp.normalTotal)}
+                        </Typography>
+                      )}
+                      <Typography sx={{ fontWeight: 800, fontSize: '1.4rem', color: pub.accent }}>
+                        {formatPrice(total)}
+                      </Typography>
+                    </Box>
+                    {qp.tier && qp.savings > 0 && (
+                      <Typography
+                        data-testid="order-savings"
+                        sx={{ width: '100%', color: color.successDark, fontWeight: 700 }}
+                      >
+                        Vous économisez {formatPrice(qp.savings)} — prix dégressif{' '}
+                        {tierRangeText(qp.tier, format.unit)}
+                      </Typography>
+                    )}
+                  </Box>
+                )}
+                {lead && (
+                  <Typography
+                    variant="body2"
+                    sx={{
+                      mt: 1.5,
+                      color: color.inkSoft,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.75,
+                    }}
+                  >
+                    <Schedule sx={{ fontSize: 18 }} /> {lead}
+                  </Typography>
+                )}
+
+                <Divider sx={{ my: 2 }} />
+                <OrderDatePicker
+                  value={form.requestedDate}
+                  onChange={(v: string) => setForm({ ...form, requestedDate: v })}
+                />
+                <Box sx={{ display: 'grid', gap: 1.25, mt: 2 }}>
+                  <Button
+                    variant="contained"
+                    size="large"
+                    startIcon={<ShoppingBag />}
+                    disabled={!form.requestedDate}
+                    onClick={() => {
+                      setDone(null);
+                      setOrderOpen(true);
+                    }}
+                    sx={{ py: 1.4 }}
+                  >
+                    {form.requestedDate ? 'Commander' : 'Choisissez une date pour commander'}
+                  </Button>
+                  {wa && (
+                    <Button
+                      variant="outlined"
+                      size="large"
+                      startIcon={<WhatsApp />}
+                      href={wa}
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      Poser une question sur WhatsApp
+                    </Button>
                   )}
-                  target="_blank"
-                  rel="noopener"
+                </Box>
+                <Typography
+                  variant="caption"
+                  sx={{ display: 'block', mt: 1.25, color: color.inkSoft, textAlign: 'center' }}
                 >
-                  Poser une question sur WhatsApp
-                </Button>
-              </Box>
-              <Typography
-                variant="caption"
-                sx={{ display: 'block', mt: 1.25, color: color.inkSoft, textAlign: 'center' }}
-              >
-                Mariem vous rappelle pour confirmer · paiement en espèces à la récupération
-              </Typography>
-            </Card>
+                  Confirmation par téléphone après votre demande · paiement en espèces à la
+                  récupération
+                </Typography>
+              </Card>
+            )}
           </Box>
         </Box>
 
         {others.length > 0 && (
-          <Box sx={{ mt: { xs: 6, md: 9 } }}>
+          <Box component="section" sx={{ mt: { xs: 6, md: 9 } }}>
             <Typography
               component="h2"
               sx={{ fontFamily: font.brand, fontWeight: 700, fontSize: '1.8rem', mb: 2.5 }}
@@ -335,8 +685,8 @@ const RecipeDetailPage = () => {
               Merci {form.clientName.split(' ')[0]} !
             </Typography>
             <Typography sx={{ color: color.inkSoft, mt: 1 }}>
-              Votre commande{done.orderNumber ? ` n° ${done.orderNumber}` : ''} est envoyée. Mariem
-              vous rappelle au {form.clientPhone} pour la confirmer.
+              Votre demande{done.orderNumber ? ` n° ${done.orderNumber}` : ''} est envoyée. Nous
+              vous rappelons au {form.clientPhone} pour la confirmer.
             </Typography>
             <Button variant="contained" sx={{ mt: 3 }} onClick={() => setOrderOpen(false)}>
               Fermer
@@ -346,9 +696,38 @@ const RecipeDetailPage = () => {
           <>
             <DialogTitle>Commander {item.name}</DialogTitle>
             <DialogContent>
-              <Typography variant="body2" sx={{ color: color.inkSoft, mb: 2 }}>
-                {variant.sizeName} · {variantFacts(variant).join(' · ')}
-              </Typography>
+              {format && (
+                <Box
+                  sx={{ p: 1.5, mb: 2, borderRadius: `${radius.md}px`, bgcolor: color.primarySoft }}
+                >
+                  <Typography sx={{ fontWeight: 700 }}>
+                    {format.title} · {qtyLabel(format.unit, quantity)}
+                  </Typography>
+                  {total !== null && (
+                    <Typography sx={{ color: pub.accent, fontWeight: 800 }}>
+                      Total : {formatPrice(total)}
+                    </Typography>
+                  )}
+                  {qp?.tier && qp.savings > 0 && (
+                    <Typography variant="body2" sx={{ color: color.successDark, fontWeight: 700 }}>
+                      Prix dégressif appliqué : {formatPrice(qp.unitPrice)} au lieu de{' '}
+                      {formatPrice(qp.normalUnitPrice)} — vous économisez {formatPrice(qp.savings)}
+                    </Typography>
+                  )}
+                  {form.requestedDate && (
+                    <Typography variant="body2" sx={{ mt: 0.5 }}>
+                      📅{' '}
+                      {new Date(form.requestedDate).toLocaleString('fr-TN', {
+                        weekday: 'long',
+                        day: '2-digit',
+                        month: 'long',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </Typography>
+                  )}
+                </Box>
+              )}
               <TextField
                 fullWidth
                 label="Votre nom"
@@ -369,45 +748,6 @@ const RecipeDetailPage = () => {
                 value={form.clientPhone}
                 onChange={(e) => setForm({ ...form, clientPhone: e.target.value })}
               />
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
-                <Typography sx={{ flex: 1, fontWeight: 600 }}>Quantité</Typography>
-                <IconButton
-                  aria-label="Diminuer la quantité"
-                  disabled={form.quantity <= 1}
-                  onClick={() => setForm({ ...form, quantity: form.quantity - 1 })}
-                  sx={{ border: `1px solid ${color.borderStrong}` }}
-                >
-                  <Remove />
-                </IconButton>
-                <Typography
-                  sx={{ minWidth: 28, textAlign: 'center', fontWeight: 700, fontSize: '1.1rem' }}
-                >
-                  {form.quantity}
-                </Typography>
-                <IconButton
-                  aria-label="Augmenter la quantité"
-                  onClick={() => setForm({ ...form, quantity: form.quantity + 1 })}
-                  sx={{ border: `1px solid ${color.borderStrong}` }}
-                >
-                  <Add />
-                </IconButton>
-              </Box>
-              {form.requestedDate && (
-                <Box
-                  sx={{ p: 1.5, mb: 2, borderRadius: `${radius.md}px`, bgcolor: color.primarySoft }}
-                >
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                    📅{' '}
-                    {new Date(form.requestedDate).toLocaleString('fr-TN', {
-                      weekday: 'long',
-                      day: '2-digit',
-                      month: 'long',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </Typography>
-                </Box>
-              )}
               <TextField
                 fullWidth
                 label="Message (optionnel)"
@@ -417,26 +757,10 @@ const RecipeDetailPage = () => {
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
               />
-              {total !== null && (
-                <>
-                  <Divider sx={{ my: 2 }} />
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'baseline',
-                    }}
-                  >
-                    <Typography sx={{ fontWeight: 700 }}>Total</Typography>
-                    <Typography
-                      sx={{ fontWeight: 800, fontSize: '1.4rem', color: color.primaryDark }}
-                    >
-                      {formatPrice(Math.round(total * 100) / 100)}
-                    </Typography>
-                  </Box>
-                </>
-              )}
-              <Typography variant="caption" sx={{ color: color.inkSoft }}>
+              <Typography
+                variant="caption"
+                sx={{ display: 'block', mt: 1.5, color: color.inkSoft }}
+              >
                 Paiement en espèces à la récupération.
               </Typography>
             </DialogContent>

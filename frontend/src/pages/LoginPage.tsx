@@ -14,9 +14,12 @@ import {
   InputAdornment,
   IconButton,
 } from '@mui/material';
-import { Visibility, VisibilityOff, Email, Lock, Cake } from '@mui/icons-material';
+import { Visibility, VisibilityOff, Email, Lock } from '@mui/icons-material';
 import { motion } from 'framer-motion';
 import { WEAK_PASSWORD_KEY } from '../components/admin/PasswordGuard';
+import { useSeo } from '../hooks/useSeo';
+import { useBusiness } from '../hooks/useBusiness';
+import { BRAND } from '../brand/brand';
 
 const LoginPage = () => {
   const navigate = useNavigate();
@@ -24,6 +27,8 @@ const LoginPage = () => {
 
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
+  useSeo({ title: 'Connexion — espace de gestion', canonicalPath: null, noindex: true });
+  const business = useBusiness();
   const [isLoading, setIsLoading] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -79,7 +84,7 @@ const LoginPage = () => {
           >
             <Box sx={{ textAlign: 'center', mb: 4 }}>
               <Box sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}>
-                <Cake sx={{ fontSize: 48, color: 'primary.main' }} />
+                <img src={BRAND.assets.icon} alt="" width={64} height={64} />
               </Box>
               <Typography
                 variant="h4"
@@ -94,7 +99,7 @@ const LoginPage = () => {
                 Espace Admin
               </Typography>
               <Typography variant="body1" color="text.secondary">
-                Mariem's Sweet Kitchen
+                {business.name}
               </Typography>
             </Box>
 

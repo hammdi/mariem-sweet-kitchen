@@ -34,6 +34,7 @@ import { PageHeader, SoftIcon } from '../../components/ui';
 import { CategoriesContent } from './CategoriesPage';
 import { useThemeMode } from '../../theme/ThemeModeContext';
 import { color } from '../../theme/tokens';
+import { BusinessProfile, DEFAULT_PROFILE, loadBusiness } from '../../hooks/useBusiness';
 
 const TABS = ['calcul', 'categories', 'commerce', 'apparence'] as const;
 type TabId = (typeof TABS)[number];
@@ -103,14 +104,8 @@ const SettingsPage = () => {
   // Domicile (carte) : enregistré dès qu'il est placé
   const [home, setHome] = useState<LatLng | null>(null);
   const [homeOpen, setHomeOpen] = useState(false);
-  // Informations du commerce : enregistrées sur cet appareil
-  const [prefs, setPrefs] = useState({
-    whatsappNumber: `+${import.meta.env.VITE_WHATSAPP_NUMBER || '21612345678'}`,
-    businessName: "Mariem's Sweet Kitchen",
-    businessPhone: `+${import.meta.env.VITE_WHATSAPP_NUMBER || '21612345678'}`,
-    businessAddress: '',
-    currency: 'DT',
-  });
+  // Fiche publique du commerce (site client, Google, réseaux sociaux) — enregistrée sur le serveur
+  const [profile, setProfile] = useState<BusinessProfile>(DEFAULT_PROFILE);
 
   useEffect(() => {
     api
@@ -131,18 +126,16 @@ const SettingsPage = () => {
         });
       })
       .catch(() => undefined);
-    try {
-      const saved = localStorage.getItem('adminPrefs');
-      if (saved) setPrefs((prev) => ({ ...prev, ...JSON.parse(saved) }));
-    } catch {
-      /* préférences locales illisibles : valeurs par défaut */
-    }
+    loadBusiness(true).then(setProfile);
   }, []);
 
   const handleSave = async () => {
     try {
       await api.put('/settings', pricing);
-      localStorage.setItem('adminPrefs', JSON.stringify(prefs));
+      if (tab === 'commerce') {
+        await api.put('/business', profile);
+        setProfile(await loadBusiness(true));
+      }
       toast.success('Paramètres enregistrés');
     } catch {
       /* toast intercepteur */
@@ -367,48 +360,94 @@ const SettingsPage = () => {
               }
             />
             <Box sx={{ mt: 1 }}>
-              <Button size="small" href="/recipes" target="_blank" rel="noopener">
+              <Button size="small" href="/catalogue" target="_blank" rel="noopener">
                 Voir le catalogue client
               </Button>
             </Box>
           </Section>
           <Section
             icon={<Storefront />}
-            title="Informations du commerce"
-            subtitle="Enregistrées sur cet appareil."
+            title="Fiche publique du commerce"
+            subtitle="Affichée sur le site client et lue par Google et les réseaux sociaux. Laissez vide ce qui n’est pas confirmé : rien n’est affiché à la place."
           >
             <Box sx={grid}>
               <TextField
                 fullWidth
                 label="Nom du commerce"
-                value={prefs.businessName}
-                onChange={(e) => setPrefs({ ...prefs, businessName: e.target.value })}
+                value={profile.name}
+                onChange={(e) => setProfile({ ...profile, name: e.target.value })}
               />
               <TextField
                 fullWidth
                 label="Téléphone"
-                value={prefs.businessPhone}
-                onChange={(e) => setPrefs({ ...prefs, businessPhone: e.target.value })}
+                value={profile.phone}
+                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                placeholder="+216 …"
               />
               <TextField
                 fullWidth
                 label="Numéro WhatsApp"
-                value={prefs.whatsappNumber}
-                onChange={(e) => setPrefs({ ...prefs, whatsappNumber: e.target.value })}
+                value={profile.whatsapp}
+                onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })}
+                placeholder="+216 …"
+                helperText="Vide : pas de bouton WhatsApp sur le site"
               />
               <TextField
                 fullWidth
-                label="Devise"
-                value={prefs.currency}
-                onChange={(e) => setPrefs({ ...prefs, currency: e.target.value })}
+                label="E-mail"
+                value={profile.email}
+                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
               />
               <TextField
                 fullWidth
-                label="Adresse"
-                value={prefs.businessAddress}
-                onChange={(e) => setPrefs({ ...prefs, businessAddress: e.target.value })}
-                placeholder="Adresse de retrait des commandes"
+                label="Zone desservie"
+                value={profile.serviceArea}
+                onChange={(e) => setProfile({ ...profile, serviceArea: e.target.value })}
+                placeholder="ex : Tunis, La Marsa"
+                helperText="Seulement si elle est confirmée"
+              />
+              <TextField
+                fullWidth
+                label="Horaires de retrait"
+                value={profile.openingHours}
+                onChange={(e) => setProfile({ ...profile, openingHours: e.target.value })}
+                placeholder="ex : du lundi au samedi, 9 h – 19 h"
+              />
+              <TextField
+                fullWidth
+                label="Adresse de retrait"
+                value={profile.address}
+                onChange={(e) => setProfile({ ...profile, address: e.target.value })}
                 sx={{ gridColumn: '1 / -1' }}
+              />
+              <TextField
+                fullWidth
+                label="Présentation (site et Google)"
+                value={profile.description}
+                onChange={(e) => setProfile({ ...profile, description: e.target.value })}
+                multiline
+                minRows={2}
+                inputProps={{ maxLength: 500 }}
+                helperText="2 ou 3 phrases vraies sur votre pâtisserie"
+                sx={{ gridColumn: '1 / -1' }}
+              />
+              <TextField
+                fullWidth
+                label="Page Facebook (lien https://…)"
+                value={profile.facebookUrl}
+                onChange={(e) => setProfile({ ...profile, facebookUrl: e.target.value })}
+              />
+              <TextField
+                fullWidth
+                label="Compte Instagram (lien https://…)"
+                value={profile.instagramUrl}
+                onChange={(e) => setProfile({ ...profile, instagramUrl: e.target.value })}
+              />
+              <TextField
+                fullWidth
+                label="Compte TikTok (lien https://…)"
+                value={profile.tiktokUrl}
+                onChange={(e) => setProfile({ ...profile, tiktokUrl: e.target.value })}
               />
             </Box>
           </Section>

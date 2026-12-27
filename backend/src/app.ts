@@ -18,6 +18,8 @@ import { logger } from './utils/logger';
 import authRoutes from './routes/auth';
 import recipeRoutes from './routes/recipes';
 import catalogRoutes from './routes/catalog';
+import businessRoutes from './routes/business';
+import finishedStockRoutes from './routes/finishedStock';
 import ingredientRoutes from './routes/ingredients';
 import orderRoutes from './routes/orders';
 import applianceRoutes from './routes/appliances';
@@ -25,6 +27,7 @@ import priceRoutes from './routes/prices';
 import settingsRoutes from './routes/settings';
 import uploadRoutes from './routes/upload';
 import filesRoutes from './routes/files';
+import { seoRouter, spaHandler } from './routes/seo';
 import aiRoutes from './routes/ai';
 import availabilityRoutes from './routes/availability';
 import clientRoutes from './routes/clients';
@@ -116,6 +119,8 @@ app.use('/api/files', filesRoutes);
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/recipes', recipeRoutes);
 app.use('/api/catalog', catalogRoutes); // vitrine publique, sans composition
+app.use('/api/business', businessRoutes); // identité publique du commerce
+app.use('/api/finished-stock', finishedStockRoutes); // portions déjà prêtes (admin)
 // ingredientPriceRoutes avant ingredientRoutes : '/price-summary' ne doit pas etre pris pour un '/:id'
 app.use('/api/ingredients', ingredientPriceRoutes);
 app.use('/api/ingredients', ingredientRoutes);
@@ -148,6 +153,9 @@ app.get('/api/health', (req, res) => {
 // Interface (site client + admin) servie par le même serveur quand
 // SERVE_FRONTEND est défini (hébergement en un seul service, ex : Render).
 // Les routes /api restent prioritaires ; toute autre adresse renvoie la page.
+// robots.txt et sitemap.xml (pages publiques uniquement)
+app.use(seoRouter);
+
 const frontendDist = process.env.SERVE_FRONTEND
   ? path.resolve(process.env.SERVE_FRONTEND_DIR || path.join(__dirname, '../../frontend/dist'))
   : null;
@@ -164,10 +172,8 @@ if (frontendDist && fs.existsSync(path.join(frontendDist, 'index.html'))) {
       },
     })
   );
-  app.get(/^\/(?!api\/|uploads\/).*/, (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(frontendDist, 'index.html'));
-  });
+  // pages du site : balises pour les moteurs de recherche, redirections, vrais codes 404
+  app.get(/^\/(?!api\/|uploads\/).*/, spaHandler(frontendDist));
 }
 
 // Route 404

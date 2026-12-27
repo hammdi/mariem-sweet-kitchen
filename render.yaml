@@ -23,6 +23,8 @@ services:
         value: /api
       - key: TRUST_PROXY # Render est devant le serveur
         value: '1'
+      - key: PUBLIC_SITE_URL # adresse officielle (canonique, sitemap, partages)
+        value: https://mariem-sweet-kitchen.onrender.com
       - key: JWT_SECRET # généré par Render, jamais dans le code
         generateValue: true
       - key: MONGODB_URI # à coller dans Render (lien Atlas), jamais dans le code

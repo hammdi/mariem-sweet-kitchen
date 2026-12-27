@@ -2,6 +2,7 @@ import { Order, IOrder, ORDER_STATUSES, OrderStatus } from '../models/Order';
 import { createError } from '../middleware/errorHandler';
 import { logger } from '../utils/logger';
 import { deductStockForOrder, isStockDeducted } from './stockMovementService';
+import { rollbackFinishedStock, takeFinishedStockForOrder } from './finishedStockService';
 
 /**
  * AVANCEMENT D'UNE COMMANDE — indépendant du paiement.
@@ -93,7 +94,15 @@ export async function changeOrderStatus(
   // Consommation réelle : déduction (une seule fois) AVANT de changer le statut.
   // Refusée sans rien modifier si le stock réel ne suffit pas.
   if (target === 'preparing') {
-    await deductStockForOrder(order._id);
+    // portions déjà prêtes d'abord (elles réduisent les fournées), puis les ingrédients
+    // des fournées restantes. Si les ingrédients manquent, on remet les portions prises.
+    const taken = await takeFinishedStockForOrder(order._id, opts.actor);
+    try {
+      await deductStockForOrder(order._id);
+    } catch (err) {
+      await rollbackFinishedStock(order._id, taken, opts.actor);
+      throw err;
+    }
   }
 
   const now = new Date();

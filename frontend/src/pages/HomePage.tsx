@@ -1,26 +1,42 @@
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { Box, Button, Container, Skeleton, Typography } from '@mui/material';
 import { ArrowForward, WhatsApp } from '@mui/icons-material';
 import Slideshow from '../components/catalog/Slideshow';
 import CatalogCard, { CatalogPhoto } from '../components/catalog/CatalogCard';
 import { useCatalog } from '../components/catalog/useCatalog';
-import { CatalogItem, formatPrice, fromPrice, WHATSAPP_URL } from '../components/catalog/catalog';
+import {
+  CatalogItem,
+  fromPriceText,
+  productPath,
+  whatsappUrl,
+} from '../components/catalog/catalog';
+import { pub } from '../components/catalog/publicTheme';
+import { useBusiness } from '../hooks/useBusiness';
+import { useSeo } from '../hooks/useSeo';
 import { color, font, radius } from '../theme/tokens';
 
 const STEPS = [
-  { emoji: '🎂', title: 'Choisissez', text: 'Une création, sa taille et la quantité.' },
+  { emoji: '🎂', title: 'Choisissez', text: 'Une création, son format et la quantité.' },
   { emoji: '📅', title: 'Indiquez la date', text: 'Le jour où vous voulez la récupérer.' },
-  { emoji: '📞', title: 'Mariem vous rappelle', text: 'Elle confirme la commande avec vous.' },
+  { emoji: '📞', title: 'Confirmation', text: 'Nous vous rappelons pour confirmer la commande.' },
   { emoji: '💵', title: 'Payez sur place', text: 'En espèces, à la récupération.' },
 ];
 
 /** Une diapositive « publicité » : photo plein cadre, nom, description, prix. */
-function ShowcaseSlide({ item }: { item: CatalogItem }) {
-  const navigate = useNavigate();
-  const price = fromPrice(item);
+function ShowcaseSlide({
+  item,
+  whatsapp,
+  first,
+}: {
+  item: CatalogItem;
+  whatsapp: string;
+  first: boolean;
+}) {
+  const price = fromPriceText(item);
+  const wa = whatsappUrl(whatsapp, `Bonjour, je suis intéressé(e) par « ${item.name} ».`);
   return (
     <Box sx={{ position: 'relative', height: '100%' }}>
-      <CatalogPhoto src={item.images[0]} alt={item.name} />
+      <CatalogPhoto src={item.images[0]} alt={`${item.name} — photo`} priority={first} />
       <Box
         sx={{
           position: 'absolute',
@@ -73,9 +89,9 @@ function ShowcaseSlide({ item }: { item: CatalogItem }) {
               {item.description}
             </Typography>
           )}
-          {price !== null && (
+          {price && (
             <Typography sx={{ mt: 1.5, fontWeight: 800, fontSize: '1.2rem', color: '#FFD9B0' }}>
-              à partir de {formatPrice(price)}
+              {price}
             </Typography>
           )}
           <Box sx={{ display: 'flex', gap: 1.25, mt: 2.5, flexWrap: 'wrap' }}>
@@ -83,24 +99,28 @@ function ShowcaseSlide({ item }: { item: CatalogItem }) {
               variant="contained"
               size="large"
               endIcon={<ArrowForward />}
-              onClick={() => navigate(`/recipes/${item._id}`)}
+              component={RouterLink}
+              to={productPath(item)}
+              aria-label={`Découvrir ${item.name}`}
             >
               Découvrir
             </Button>
-            <Button
-              size="large"
-              startIcon={<WhatsApp />}
-              href={WHATSAPP_URL(`Bonjour Mariem, je suis intéressé(e) par « ${item.name} ».`)}
-              target="_blank"
-              rel="noopener"
-              sx={{
-                color: '#fff',
-                border: '1px solid rgba(255,255,255,0.7)',
-                '&:hover': { bgcolor: 'rgba(255,255,255,0.12)' },
-              }}
-            >
-              WhatsApp
-            </Button>
+            {wa && (
+              <Button
+                size="large"
+                startIcon={<WhatsApp />}
+                href={wa}
+                target="_blank"
+                rel="noopener"
+                sx={{
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.7)',
+                  '&:hover': { bgcolor: 'rgba(255,255,255,0.12)' },
+                }}
+              >
+                WhatsApp
+              </Button>
+            )}
           </Box>
         </Box>
       </Container>
@@ -110,7 +130,15 @@ function ShowcaseSlide({ item }: { item: CatalogItem }) {
 
 const HomePage = () => {
   const navigate = useNavigate();
-  const { items } = useCatalog();
+  const { items, defaultLeadTimeHours } = useCatalog();
+  const business = useBusiness();
+  useSeo({
+    title: `${business.name} — Pâtisserie artisanale faite maison sur commande`,
+    description:
+      business.description ||
+      'Pâtisserie artisanale faite maison, sur commande. Choisissez votre création et la date, puis réglez en espèces à la récupération.',
+    canonicalPath: '/',
+  });
   const featured = (items || []).filter((i) => i.images.length > 0).slice(0, 6);
   const heroHeight = { xs: 520, md: 600 };
 
@@ -123,8 +151,13 @@ const HomePage = () => {
         <Slideshow
           label="Nos créations"
           height={heroHeight}
-          slides={featured.map((item) => (
-            <ShowcaseSlide key={item._id} item={item} />
+          slides={featured.map((item, i) => (
+            <ShowcaseSlide
+              key={item._id}
+              item={item}
+              whatsapp={business.whatsapp}
+              first={i === 0}
+            />
           ))}
         />
       ) : (
@@ -145,7 +178,7 @@ const HomePage = () => {
                 fontSize: { xs: '2.4rem', md: '3.4rem' },
               }}
             >
-              Mariem&apos;s Sweet Kitchen
+              {business.name}
             </Typography>
             <Typography sx={{ mt: 1.5, color: color.inkSoft, fontSize: '1.15rem' }}>
               Pâtisserie artisanale faite maison, sur commande.
@@ -154,7 +187,7 @@ const HomePage = () => {
               variant="contained"
               size="large"
               sx={{ mt: 3 }}
-              onClick={() => navigate('/recipes')}
+              onClick={() => navigate('/catalogue')}
             >
               Voir le catalogue
             </Button>
@@ -166,8 +199,12 @@ const HomePage = () => {
       <Container maxWidth="lg" sx={{ py: { xs: 6, md: 9 } }}>
         <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 2, mb: 3, flexWrap: 'wrap' }}>
           <Box sx={{ flex: 1, minWidth: 220 }}>
-            <Typography variant="overline" sx={{ color: color.primaryDark }}>
-              Fait maison
+            <Typography
+              component="h1"
+              variant="overline"
+              sx={{ color: pub.accent, display: 'block', fontSize: '0.8rem' }}
+            >
+              {business.name} · pâtisserie artisanale faite maison, sur commande
             </Typography>
             <Typography
               component="h2"
@@ -180,7 +217,7 @@ const HomePage = () => {
               Nos créations
             </Typography>
           </Box>
-          <Button endIcon={<ArrowForward />} onClick={() => navigate('/recipes')}>
+          <Button endIcon={<ArrowForward />} onClick={() => navigate('/catalogue')}>
             Tout le catalogue
           </Button>
         </Box>
@@ -268,6 +305,56 @@ const HomePage = () => {
           </Box>
         </Container>
       </Box>
+      {/* Questions fréquentes : informations vraies, tirées du fonctionnement du site */}
+      <Container component="section" maxWidth="md" sx={{ py: { xs: 6, md: 8 } }}>
+        <Typography
+          component="h2"
+          sx={{
+            fontFamily: font.brand,
+            fontWeight: 700,
+            fontSize: { xs: '1.8rem', md: '2.2rem' },
+            mb: 3,
+            textAlign: 'center',
+          }}
+        >
+          Questions fréquentes
+        </Typography>
+        {[
+          {
+            q: 'Comment commander ?',
+            a: 'Choisissez une création dans le catalogue, son format (entier, à la portion ou à la pièce selon la création), la quantité et la date souhaitée. Nous vous rappelons pour confirmer.',
+          },
+          {
+            q: 'Combien de temps à l’avance ?',
+            a: defaultLeadTimeHours
+              ? `Au moins ${defaultLeadTimeHours} heures à l’avance. Certaines créations demandent plus de temps : le délai est indiqué sur leur fiche.`
+              : 'Le délai de préparation est indiqué sur la fiche de chaque création.',
+          },
+          { q: 'Comment payer ?', a: 'En espèces, au moment de la récupération.' },
+          {
+            q: 'Les prix sont-ils fixes ?',
+            a: 'Le prix affiché correspond au format et à la quantité choisis. Il est confirmé avec vous au téléphone avant la préparation.',
+          },
+        ].map((f) => (
+          <Box
+            component="details"
+            key={f.q}
+            sx={{
+              borderBottom: `1px solid ${color.border}`,
+              py: 1.75,
+              '& summary': {
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '1.05rem',
+                color: color.ink,
+              },
+            }}
+          >
+            <summary>{f.q}</summary>
+            <Typography sx={{ mt: 1, color: color.inkSoft }}>{f.a}</Typography>
+          </Box>
+        ))}
+      </Container>
     </Box>
   );
 };

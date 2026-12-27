@@ -1,17 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
-  <rect width="600" height="400" fill="#FFF8E1"/>
-  <rect x="130" y="180" width="340" height="80" rx="5" fill="#D4A054"/>
-  <rect x="130" y="185" width="340" height="15" fill="#C8956C"/>
-  <rect x="130" y="210" width="340" height="15" fill="#C8956C"/>
-  <rect x="130" y="235" width="340" height="15" fill="#C8956C"/>
-  <line x1="130" y1="180" x2="230" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <line x1="230" y1="180" x2="330" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <line x1="330" y1="180" x2="430" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <line x1="230" y1="180" x2="130" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <line x1="330" y1="180" x2="230" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <line x1="430" y1="180" x2="330" y2="260" stroke="#8D6E63" stroke-width="2"/>
-  <circle cx="180" cy="220" r="5" fill="#4CAF50"/>
-  <circle cx="300" cy="220" r="5" fill="#4CAF50"/>
-  <circle cx="420" cy="220" r="5" fill="#4CAF50"/>
-  <text x="300" y="50" text-anchor="middle" font-family="Georgia" font-size="28" fill="#5D4037">Baklawa</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400" role="img" aria-label="Baklawa tunisienne (illustration)">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#FFF6E6"/>
+      <stop offset="1" stop-color="#EFD3A8"/>
+    </radialGradient>
+    <radialGradient id="tray" cx="50%" cy="40%" r="60%">
+      <stop offset="0" stop-color="#E7C36A"/>
+      <stop offset=".75" stop-color="#C99A3A"/>
+      <stop offset="1" stop-color="#9C7223"/>
+    </radialGradient>
+    <linearGradient id="pastry" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F2C374"/>
+      <stop offset=".55" stop-color="#D89A45"/>
+      <stop offset="1" stop-color="#B8762C"/>
+    </linearGradient>
+    <g id="piece">
+      <path d="M0 -44 L34 0 L0 44 L-34 0 Z" fill="url(#pastry)" stroke="#A9692A" stroke-width="2"/>
+      <path d="M0 -30 L23 0 L0 30 L-23 0 Z" fill="none" stroke="#F8DA9E" stroke-width="2" opacity=".8"/>
+      <path d="M0 -16 L12 0 L0 16 L-12 0 Z" fill="#EAB25F" opacity=".7"/>
+      <circle cx="0" cy="-4" r="5" fill="#7FA34A"/>
+      <circle cx="-3" cy="2" r="3.5" fill="#97BC5A"/>
+      <circle cx="4" cy="3" r="3" fill="#6E9440"/>
+      <path d="M-14 -20 L-4 -32" stroke="#FFF1C9" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+    </g>
+  </defs>
+  <rect width="600" height="400" fill="url(#bg)"/>
+  <ellipse cx="300" cy="226" rx="250" ry="118" fill="#7A5214" opacity=".18"/>
+  <ellipse cx="300" cy="212" rx="244" ry="112" fill="url(#tray)"/>
+  <ellipse cx="300" cy="212" rx="220" ry="96" fill="#E1B95C"/>
+  <ellipse cx="300" cy="212" rx="220" ry="96" fill="none" stroke="#B88A2E" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
+  <g transform="translate(300 212) scale(1 .62)">
+    <use href="#piece" transform="translate(-136 0)"/>
+    <use href="#piece" transform="translate(-68 0)"/>
+    <use href="#piece" transform="translate(0 0)"/>
+    <use href="#piece" transform="translate(68 0)"/>
+    <use href="#piece" transform="translate(136 0)"/>
+    <use href="#piece" transform="translate(-102 -80)"/>
+    <use href="#piece" transform="translate(-34 -80)"/>
+    <use href="#piece" transform="translate(34 -80)"/>
+    <use href="#piece" transform="translate(102 -80)"/>
+    <use href="#piece" transform="translate(-102 80)"/>
+    <use href="#piece" transform="translate(-34 80)"/>
+    <use href="#piece" transform="translate(34 80)"/>
+    <use href="#piece" transform="translate(102 80)"/>
+  </g>
+  <path d="M150 150 Q300 120 450 150" stroke="#FFF6D8" stroke-width="5" fill="none" stroke-linecap="round" opacity=".5"/>
 </svg>

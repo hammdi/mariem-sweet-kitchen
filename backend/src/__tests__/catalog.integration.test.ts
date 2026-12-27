@@ -116,14 +116,16 @@ describeDb('catalogue client (intégration)', () => {
       images: ['/uploads/recipes/cloudy.jpg'],
       recommendations: ['À conserver au frais', 'Idéal avec un café'],
     });
-    expect(item.variants[0]).toEqual({
+    expect(item.variants[0]).toMatchObject({
       sizeName: 'Petit',
       portions: 8,
       weightGrams: 900,
       dimensions: 'Ø 20 cm',
       saleMode: 'À la pièce',
       price: 4, // 0,1 kg × 40 DT
+      sale: { unit: 'whole', unitSalePrice: 4 }, // réglage par défaut : vente entière
     });
+    expect(item.slug).toBe('cloudy-cake');
     const body = JSON.stringify(res.body);
     for (const secret of ['Cacao secret', 'ingredient', 'pricePerUnit', 'appliance', 'margin']) {
       expect([secret, body.toLowerCase().includes(secret.toLowerCase())]).toEqual([secret, false]);
@@ -165,7 +167,7 @@ describeDb('catalogue client (intégration)', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.order).toMatchObject({
       totalPrice: 8,
-      items: [{ name: 'Cloudy Cake', sizeName: 'Petit', quantity: 2, price: 4 }],
+      items: [{ name: 'Cloudy Cake', sizeName: 'Petit', quantity: 2, unit: 'whole', total: 8 }],
     });
     const body = JSON.stringify(res.body);
     for (const secret of ['Cacao', 'priceSnapshot', 'ingredientsCost', 'margin', 'clientPhone']) {

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   AppBar,
   Toolbar,
-  Typography,
   Button,
   IconButton,
   Box,
@@ -11,48 +10,43 @@ import {
   useMediaQuery,
   Drawer,
   List,
-  ListItem,
+  ListItemButton,
   ListItemText,
 } from '@mui/material';
-import { Menu as MenuIcon, Home, Cake } from '@mui/icons-material';
+import { Menu as MenuIcon, Home, Cake, WhatsApp, Phone } from '@mui/icons-material';
+import { useBusiness } from '../../hooks/useBusiness';
+import BrandLogo from '../../brand/BrandLogo';
+import { whatsappUrl } from '../catalog/catalog';
+import { pub } from '../catalog/publicTheme';
 
 const Header = () => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const business = useBusiness();
+  // contact : seulement avec un numéro configuré (Paramètres → Commerce)
+  const wa = whatsappUrl(business.whatsapp);
+  const tel = business.phone ? `tel:${business.phone.replace(/[^\d+]/g, '')}` : null;
 
   const navigationItems = [
     { label: 'Accueil', path: '/', icon: <Home /> },
-    { label: 'Catalogue', path: '/recipes', icon: <Cake /> },
+    { label: 'Catalogue', path: '/catalogue', icon: <Cake /> },
   ];
 
   return (
     <>
       <AppBar position="sticky" elevation={0} sx={{ bgcolor: 'white', color: 'text.primary' }}>
-        <Toolbar>
-          {/* Logo */}
+        <Toolbar component="nav" aria-label="Navigation principale">
           <Link
             to="/"
+            aria-label={`${business.name} — accueil`}
             style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}
           >
-            <Cake sx={{ color: 'primary.main', fontSize: 32 }} />
-            <Typography
-              variant="h6"
-              component="div"
-              sx={{
-                fontFamily: 'Playfair Display',
-                fontWeight: 600,
-                color: 'primary.main',
-                display: { xs: 'none', sm: 'block' },
-              }}
-            >
-              Mariem's Sweet Kitchen
-            </Typography>
+            <BrandLogo name={business.name} size={40} showTagline hideNameOnMobile />
           </Link>
 
           <Box sx={{ flexGrow: 1 }} />
 
-          {/* Desktop Navigation */}
           {!isMobile && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {navigationItems.map((item) => (
@@ -71,40 +65,50 @@ const Header = () => {
 
           <Box sx={{ flexGrow: 1 }} />
 
-          {/* WhatsApp contact */}
-          <Button
-            variant="outlined"
-            size="small"
-            href={`https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || '21612345678'}`}
-            target="_blank"
-            sx={{ mr: 1, fontSize: { xs: '0.75rem', sm: '0.875rem' } }}
-          >
-            Contacter Mariem
-          </Button>
+          {(wa || tel) && (
+            <Button
+              variant="outlined"
+              size="small"
+              href={wa || tel!}
+              target={wa ? '_blank' : undefined}
+              rel={wa ? 'noopener' : undefined}
+              startIcon={wa ? <WhatsApp /> : <Phone />}
+              sx={{
+                mr: 1,
+                fontSize: { xs: '0.8rem', sm: '0.875rem' },
+                color: pub.accent,
+                borderColor: pub.accent,
+              }}
+            >
+              Nous contacter
+            </Button>
+          )}
 
-          {/* Mobile Menu */}
           {isMobile && (
-            <IconButton color="inherit" onClick={() => setMobileMenuOpen(true)} sx={{ ml: 1 }}>
+            <IconButton
+              color="inherit"
+              onClick={() => setMobileMenuOpen(true)}
+              sx={{ ml: 1 }}
+              aria-label="Ouvrir le menu"
+            >
               <MenuIcon />
             </IconButton>
           )}
         </Toolbar>
       </AppBar>
 
-      {/* Mobile Drawer */}
       <Drawer anchor="right" open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)}>
-        <Box sx={{ width: 250, pt: 2 }}>
+        <Box component="nav" aria-label="Menu" sx={{ width: 250, pt: 2 }}>
           <List>
             {navigationItems.map((item) => (
-              <ListItem
+              <ListItemButton
                 key={item.path}
                 component={Link}
                 to={item.path}
                 onClick={() => setMobileMenuOpen(false)}
-                sx={{ cursor: 'pointer' }}
               >
                 <ListItemText primary={item.label} />
-              </ListItem>
+              </ListItemButton>
             ))}
           </List>
         </Box>

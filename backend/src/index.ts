@@ -12,6 +12,7 @@ import app from './app';
 import { connectDatabase } from './config/database';
 import { logger } from './utils/logger';
 import { syncAllIngredientPrices } from './services/ingredientPriceService';
+import { ensureRecipeSlugs } from './services/catalogService';
 
 // Fail-fast: refuser de démarrer sans un JWT_SECRET fort.
 // Sans ça, n'importe qui peut forger un token si la valeur d'exemple reste en place.
@@ -35,6 +36,13 @@ async function startServer() {
   try {
     await connectDatabase();
     logger.info('✅ Connexion à la base de données établie');
+
+    // Adresses publiques lisibles (/catalogue/<slug>) pour les recettes qui n'en ont pas
+    try {
+      await ensureRecipeSlugs();
+    } catch (err) {
+      logger.error('Création des adresses publiques impossible:', err);
+    }
 
     // Prix utilisé des ingrédients = moyenne des prix de leurs sources (idempotent)
     try {

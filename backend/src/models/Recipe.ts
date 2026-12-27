@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
+import { SaleTier, TIER_TYPES, tierProblems } from '../services/saleTiers';
 
 // Ingrédient dans un variant (avec quantité spécifique à cette taille)
 export interface IVariantIngredient {
@@ -22,7 +23,25 @@ export interface IRecipeVariant {
   // Présentation client (catalogue) — jamais de coût ni d'ingrédient côté public
   weightGrams?: number; // poids approximatif
   dimensions?: string; // "Ø 20 cm", "20 × 30 cm"
-  saleMode?: string; // "À la pièce", "Boîte de 6", "Au kg"…
+  saleMode?: string; // ancien libellé libre (conservé pour les anciennes données)
+  // VENTE (information commerciale) — distincte de la recette (production) :
+  // la recette reste « portions » pour les ingrédients ; ici, ce que le client achète.
+  sale?: IVariantSale;
+}
+
+export const SALE_UNITS = ['whole', 'portion', 'piece'] as const;
+export type SaleUnit = (typeof SALE_UNITS)[number];
+
+export interface IVariantSale {
+  unit: SaleUnit; // whole : la taille entière ; portion / piece : au détail
+  unitsPerRecipe?: number; // portions ou pièces vendues par fournée (peut différer de « portions »)
+  minQuantity?: number; // minimum commandable (en portions / pièces / entiers)
+  step?: number; // pas de quantité (ex : par 6)
+  allowWhole?: boolean; // au détail : la taille entière reste commandable
+  wholeLabel?: string; // ex : « Gâteau entier », « Plateau », « Boîte »
+  customQuantity?: boolean; // le client peut taper une quantité (sinon : boutons − / +)
+  // Prix dégressifs : paliers de quantité (sur l'unité de vente ci-dessus)
+  tiers?: SaleTier[];
 }
 
 export interface IRecipe extends Document {
@@ -34,6 +53,9 @@ export interface IRecipe extends Document {
   isActive: boolean;
   variants: IRecipeVariant[];
   recommendations: string[]; // conseils affichés au client (conservation, idéal pour…)
+  slug?: string; // adresse publique : /catalogue/<slug> (stable, créée une fois)
+  summary?: string; // description courte (cartes du catalogue, moteurs de recherche)
+  leadTimeHours?: number; // délai de préparation à annoncer (sinon : délai général)
   createdAt: Date;
   updatedAt: Date;
 }
@@ -89,6 +111,36 @@ const recipeVariantSchema = new Schema<IRecipeVariant>(
     },
     ingredients: [variantIngredientSchema],
     appliances: [variantApplianceSchema],
+    sale: {
+      type: new Schema<IVariantSale>(
+        {
+          unit: { type: String, enum: SALE_UNITS, default: 'whole' },
+          unitsPerRecipe: { type: Number, min: 1, max: 1000 },
+          minQuantity: { type: Number, min: 1, max: 1000 },
+          step: { type: Number, min: 1, max: 1000 },
+          allowWhole: { type: Boolean },
+          wholeLabel: { type: String, trim: true, maxlength: 40 },
+          customQuantity: { type: Boolean },
+          tiers: {
+            type: [
+              new Schema<SaleTier>(
+                {
+                  minQuantity: { type: Number, required: true },
+                  maxQuantity: { type: Number, default: null },
+                  type: { type: String, enum: TIER_TYPES, required: true },
+                  value: { type: Number, required: true },
+                  enabled: { type: Boolean, default: true },
+                },
+                { _id: false }
+              ),
+            ],
+            default: undefined,
+          },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
     weightGrams: { type: Number, min: 0, max: 100000 },
     dimensions: { type: String, trim: true, maxlength: 40 },
     saleMode: { type: String, trim: true, maxlength: 40 },
@@ -133,6 +185,9 @@ const recipeSchema = new Schema<IRecipe>(
         message: 'Au moins une taille (variant) est requise',
       },
     },
+    slug: { type: String, trim: true, lowercase: true, maxlength: 120 },
+    summary: { type: String, trim: true, maxlength: 200 },
+    leadTimeHours: { type: Number, min: 0, max: 24 * 60 },
     recommendations: {
       type: [{ type: String, trim: true, maxlength: 140 }],
       default: [],
@@ -152,5 +207,51 @@ recipeSchema.index({ name: 'text', description: 'text' });
 recipeSchema.index({ categories: 1 });
 recipeSchema.index({ isActive: 1 });
 recipeSchema.index({ createdAt: -1 });
+recipeSchema.index({ slug: 1 }, { unique: true, sparse: true });
+
+/** Adresse lisible : « Gâteau aux fraises » → « gateau-aux-fraises ». */
+export const slugify = (name: string) =>
+  name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'creation';
+
+/** Slug libre (suffixe -2, -3… si déjà pris). Le slug ne change plus ensuite : liens stables. */
+export async function uniqueSlug(name: string, selfId?: unknown): Promise<string> {
+  const base = slugify(name);
+  for (let i = 1; i < 1000; i++) {
+    const candidate = i === 1 ? base : `${base}-${i}`;
+    const taken = await mongoose
+      .model('Recipe')
+      .exists({ slug: candidate, ...(selfId ? { _id: { $ne: selfId } } : {}) });
+    if (!taken) {
+      return candidate;
+    }
+  }
+  return `${base}-${Date.now()}`;
+}
+
+// Paliers de prix : ni chevauchement, ni remise invalide (jamais de prix nul ou négatif)
+recipeSchema.pre('validate', function () {
+  (this.variants || []).forEach((v, i) => {
+    const problems = tierProblems(v.sale?.tiers);
+    if (problems.length) {
+      this.invalidate(
+        `variants.${i}.sale.tiers`,
+        `${v.sizeName || `Taille ${i + 1}`} : ${problems[0]}`
+      );
+    }
+  });
+});
+
+recipeSchema.pre('save', async function () {
+  if (!this.slug) {
+    this.slug = await uniqueSlug(this.name, this._id);
+  }
+});
 
 export const Recipe = mongoose.model<IRecipe>('Recipe', recipeSchema);

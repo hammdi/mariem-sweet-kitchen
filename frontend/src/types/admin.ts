@@ -86,6 +86,37 @@ export interface QuoteLine {
   quantity: number;
   unitPrice: number; // prix du produit seul (recette)
   lineTotal: number; // (produit + emballage) × quantité
+  sale?: {
+    unit: 'whole' | 'portion' | 'piece';
+    quantity: number;
+    unitsPerRecipe: number;
+    discount?: {
+      minQuantity: number;
+      maxQuantity: number | null;
+      type: 'percent' | 'unitPrice';
+      value: number;
+      factor: number;
+    };
+  };
+  saleUnitPrice?: number; // prix par portion / pièce (précis), remise comprise
+  normalUnitPrice?: number; // sans remise
+  normalTotal?: number;
+  savings?: number;
+  tier?: {
+    minQuantity: number;
+    maxQuantity: number | null;
+    unitPrice: number;
+    factor: number;
+  } | null;
+  production?: {
+    ordered: number;
+    fromStock: number;
+    toProduce: number;
+    batches: number;
+    unitsPerBatch: number;
+    leftover: number;
+  };
+  productTotal?: number;
   portions?: number;
   packaging?: {
     packagingId: string;

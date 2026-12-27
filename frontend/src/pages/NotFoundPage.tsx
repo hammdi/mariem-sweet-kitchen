@@ -1,10 +1,17 @@
 import { Button, Container, Typography, Box } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { Home, ArrowBack } from '@mui/icons-material';
+import { Home, ArrowBack, Cake } from '@mui/icons-material';
+import { useSeo } from '../hooks/useSeo';
 import { motion } from 'framer-motion';
 
 const NotFoundPage = () => {
   const navigate = useNavigate();
+  useSeo({
+    title: 'Page introuvable',
+    description: 'Cette page n’existe pas ou plus.',
+    canonicalPath: null,
+    noindex: true,
+  });
 
   return (
     <Container maxWidth="sm" sx={{ py: 8 }}>
@@ -60,6 +67,16 @@ const NotFoundPage = () => {
               onClick={() => navigate('/')}
             >
               Retour à l'accueil
+            </Button>
+
+            <Button
+              variant="contained"
+              color="secondary"
+              size="large"
+              startIcon={<Cake />}
+              onClick={() => navigate('/catalogue')}
+            >
+              Voir le catalogue
             </Button>
 
             <Button

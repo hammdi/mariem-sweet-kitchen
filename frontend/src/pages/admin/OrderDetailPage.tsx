@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import api, { withIdempotency } from '../../services/api';
+import OrderItemProduction from '../../components/admin/OrderItemProduction';
+import { orderItemProductTotal } from '../../utils/salePricing';
 import {
   Typography,
   Box,
@@ -736,17 +738,45 @@ const OrderDetailPage = () => {
                 <CardContent>
                   <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
                     <Typography variant="h6" sx={{ fontSize: '1.05rem' }}>
-                      {recipeName} ×{item.quantity}
+                      {recipeName}{' '}
+                      {item.sale && item.sale.unit !== 'whole'
+                        ? `— ${item.sale.quantity} ${item.sale.unit === 'portion' ? 'portion(s)' : 'pièce(s)'}`
+                        : `×${item.quantity}`}
                     </Typography>
                     <Typography variant="h6" color="primary.main" sx={{ fontWeight: 600 }}>
-                      {((item.calculatedPrice?.total || 0) * item.quantity).toFixed(2)} DT
+                      {orderItemProductTotal(item).toFixed(2)} DT
                     </Typography>
                   </Box>
 
                   {variant && (
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                       Taille : {variant.sizeName} ({variant.portions} portions)
+                      {item.sale &&
+                        item.sale.unit !== 'whole' &&
+                        ` · vendu au détail : ${item.sale.quantity} sur ${item.sale.unitsPerRecipe}`}
+                      {item.sale?.discount && (
+                        <Box
+                          component="span"
+                          sx={{ display: 'block', color: color.successDark, fontWeight: 600 }}
+                        >
+                          Prix dégressif appliqué : dès {item.sale.discount.minQuantity}
+                          {item.sale.discount.type === 'percent'
+                            ? ` (−${item.sale.discount.value} %)`
+                            : ` (${Number(item.sale.discount.value).toFixed(2)} DT l'unité)`}
+                        </Box>
+                      )}
                     </Typography>
+                  )}
+
+                  {item.production && (
+                    <OrderItemProduction
+                      orderId={order._id}
+                      index={itemIndex}
+                      unit={item.sale?.unit || 'whole'}
+                      production={item.production}
+                      sizeName={variant?.sizeName || ''}
+                      onChanged={load}
+                    />
                   )}
 
                   {/* Ce que le client a propose */}
