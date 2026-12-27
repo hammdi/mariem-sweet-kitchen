@@ -39,6 +39,7 @@ const POPULATE_STOCK = [
     populate: [{ path: 'variants.ingredients.ingredientId' }],
   },
   { path: 'items.packaging.packagingId' }, // emballages : même stock que les ingrédients
+  { path: 'items.recipePackaging.packagingId' }, // emballages associés à la recette
 ];
 
 export const orderNeededBy = (o: { confirmedDate?: Date | null; requestedDate?: Date | null }) =>

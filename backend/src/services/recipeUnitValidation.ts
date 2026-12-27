@@ -6,6 +6,7 @@ import { areUnitsCompatible } from './unitService';
 interface VariantInput {
   sizeName?: string;
   ingredients?: { ingredientId: unknown; unit?: string }[];
+  packaging?: { packagingId?: unknown }[];
 }
 
 /**
@@ -23,14 +24,34 @@ export async function assertRecipeUnits(variants: VariantInput[] | undefined): P
   const ingredients = await Ingredient.find({ _id: { $in: ids } }).select('name unit kind');
   const byId = new Map(ingredients.map((i) => [i._id.toString(), i]));
 
-  // Un emballage se choisit dans la commande (une recette peut partir dans
-  // plusieurs emballages), jamais dans la recette : son coût n'est pas un coût produit.
+  // Un emballage n'est jamais un ingrédient : il s'associe à la taille dans
+  // « Emballages associés » (règle par commande / unité / lot / taille).
   const packaging = ingredients.filter((i) => i.kind === 'packaging').map((i) => i.name);
   if (packaging.length > 0) {
     throw createError(
-      `${packaging.join(', ')} : c'est un emballage. Choisissez-le dans la commande, pas dans la recette.`,
+      `${packaging.join(', ')} : c'est un emballage. Ajoutez-le dans « Emballages associés », pas dans les ingrédients.`,
       400
     );
+  }
+
+  // Emballages associés : doivent exister dans le module Emballages
+  const packIds = variants.flatMap((v) => (v.packaging || []).map((p) => String(p?.packagingId)));
+  if (packIds.some((id) => !Types.ObjectId.isValid(id))) {
+    throw createError('Emballage associé invalide', 400);
+  }
+  if (packIds.length > 0) {
+    const found = await Ingredient.find({
+      _id: { $in: packIds },
+      kind: 'packaging',
+      isActive: true,
+    }).select('_id');
+    const ok = new Set(found.map((f) => f._id.toString()));
+    if (packIds.some((id) => !ok.has(id))) {
+      throw createError(
+        'Emballage associé introuvable : choisissez un article de la page Emballages',
+        400
+      );
+    }
   }
 
   const problems: string[] = [];

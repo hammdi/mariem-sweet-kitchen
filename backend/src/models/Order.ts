@@ -30,6 +30,9 @@ export interface IOrderItem {
   // Emballage choisi pour CET article (quantités pour 1 article), prix figé au choix.
   // Hors prix de la recette : s'ajoute au total de la commande.
   packaging: IOrderItemPackaging[];
+  // Emballages associés à la recette (obligatoires + options choisies), comptés pour
+  // TOUTE la ligne (pas par article), prix figés : coût + marge. Absent = anciennes commandes.
+  recipePackaging?: IOrderItemRecipePackaging[];
   // Vente au détail (portion / pièce). Absent sur les anciennes commandes = vente entière.
   // quantity (ci-dessus) = tailles à préparer ; sale.quantity = ce que le client achète.
   sale?: {
@@ -104,6 +107,24 @@ export interface IOrderItemPackaging {
   quantity: number; // pour 1 article
   unitPrice: number; // DT par pièce, figé
 }
+
+export interface IOrderItemRecipePackaging {
+  packagingId: Types.ObjectId;
+  name: string;
+  rule: 'per_order' | 'per_unit' | 'per_lot' | 'per_size';
+  lotSize: number | null;
+  required: boolean;
+  quantity: number; // nombre d'emballages pour toute la ligne
+  unitCost: number; // coût d'un emballage, figé
+  marginPercent: number; // marge appliquée, figée
+  unitPrice: number; // prix de vente d'un emballage (coût + marge), figé
+  total: number; // au millime
+  sharedWithItem?: number | null; // « par commande » déjà compté sur un autre article
+}
+
+/** Emballages de la recette d'un article (prix figés), au millime. */
+export const itemRecipePackagingTotal = (item: { recipePackaging?: { total?: number }[] | null }) =>
+  Math.round((item.recipePackaging || []).reduce((s, p) => s + (p.total || 0), 0) * 1000) / 1000;
 
 /** Coût d'emballage d'UN article (somme quantité × prix figé). */
 export const itemPackagingCost = (item: { packaging?: IOrderItemPackaging[] }) =>
@@ -289,6 +310,29 @@ const orderItemSchema = new Schema<IOrderItem>(
       ],
       default: [],
     },
+    recipePackaging: {
+      type: [
+        {
+          packagingId: { type: Schema.Types.ObjectId, ref: 'Ingredient', required: true },
+          name: { type: String, required: true, trim: true },
+          rule: {
+            type: String,
+            enum: ['per_order', 'per_unit', 'per_lot', 'per_size'],
+            required: true,
+          },
+          lotSize: { type: Number, default: null },
+          required: { type: Boolean, default: true },
+          quantity: { type: Number, required: true, min: 0 },
+          unitCost: { type: Number, required: true, min: 0 },
+          marginPercent: { type: Number, default: 0 },
+          unitPrice: { type: Number, required: true, min: 0 },
+          total: { type: Number, required: true, min: 0 },
+          sharedWithItem: { type: Number, default: null },
+          _id: false,
+        },
+      ],
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -424,9 +468,14 @@ orderSchema.index({ clientId: 1, createdAt: -1 });
 // Arrondi au millime près (3 décimales) pour éviter les dérives flottantes sur la somme.
 orderSchema.pre('save', function (next) {
   if (this.isModified('items') || this.isModified('additionalFees')) {
-    // produits + emballage choisi pour chaque article
+    // produits + emballages de la recette (figés) + emballage supplémentaire de chaque article
     const itemsTotal = this.items.reduce((sum, item) => {
-      return sum + itemProductTotal(item) + itemPackagingCost(item) * item.quantity;
+      return (
+        sum +
+        itemProductTotal(item) +
+        itemRecipePackagingTotal(item) +
+        itemPackagingCost(item) * item.quantity
+      );
     }, 0);
     const feesTotal = (this.additionalFees || []).reduce((sum, fee) => sum + (fee.amount || 0), 0);
     this.totalPrice = Math.round((itemsTotal + feesTotal) * 1000) / 1000;

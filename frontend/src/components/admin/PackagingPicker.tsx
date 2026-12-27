@@ -43,6 +43,7 @@ export default function PackagingPicker({
   portions,
   itemQuantity = 1,
   disabled = false,
+  excludeIds = [],
 }: {
   value: PackagingChoice[];
   onChange: (next: PackagingChoice[]) => void;
@@ -50,13 +51,16 @@ export default function PackagingPicker({
   portions: number;
   itemQuantity?: number;
   disabled?: boolean;
+  excludeIds?: string[]; // déjà comptés par la recette : pas proposés en plus (double comptage)
 }) {
   const navigate = useNavigate();
   const list = options || [];
   const chosen = value
     .map((c) => ({ choice: c, option: list.find((o) => o._id === c.packagingId) }))
     .filter((x): x is { choice: PackagingChoice; option: PackagingOption } => !!x.option);
-  const available = list.filter((o) => !value.some((c) => c.packagingId === o._id));
+  const available = list.filter(
+    (o) => !value.some((c) => c.packagingId === o._id) && !excludeIds.includes(o._id)
+  );
   const unitCost = packagingUnitCost(value, list);
 
   const setQty = (id: string, quantity: number) =>
@@ -95,7 +99,14 @@ export default function PackagingPicker({
     <Box data-testid="packaging-picker">
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1 }}>
         <Typography variant="subtitle2" sx={{ flex: 1 }}>
-          Emballage
+          Emballage en plus
+          <Typography
+            component="span"
+            variant="caption"
+            sx={{ display: 'block', color: color.inkMuted, fontWeight: 400 }}
+          >
+            Au prix coûtant, en plus des emballages de la recette
+          </Typography>
         </Typography>
         <Typography
           variant="body2"

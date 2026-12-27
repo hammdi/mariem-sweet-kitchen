@@ -5,15 +5,27 @@ import { createError } from '../middleware/errorHandler';
 import { PopulatedVariant } from './priceCalculationService';
 import { ForecastLine } from './stockForecastService';
 import { round } from './unitService';
+import {
+  MAX_PACKAGING_LINES,
+  PackagingContext,
+  PricedPackagingLine,
+  VariantPackaging,
+  appliesToUnit,
+  packagingCount,
+  packagingLineTotal,
+  packagingSalePrice,
+} from './recipePackaging';
 
 /**
  * EMBALLAGES D'UNE COMMANDE
  *
  * Un emballage (boîte, sachet, caissette…) est un Ingredient de kind 'packaging' :
  * mêmes sources d'achat, même prix moyen, même stock et mêmes achats.
- * Il n'entre jamais dans une recette : il est choisi pour chaque article d'une
- * commande (une même recette peut partir dans des emballages différents).
- * Son coût s'ajoute au total de la commande, pas au prix de la recette.
+ * Deux façons de le compter, sans double comptage :
+ *  - associé à une taille de recette (Emballages associés) : compté dans le prix
+ *    de revient, avec la marge (priceRecipePackaging, plus bas) ;
+ *  - ajouté à la main sur un article de commande (emballage supplémentaire) :
+ *    au prix coûtant, en plus — jamais un emballage déjà compté par la recette.
  */
 
 export interface PackagingInput {
@@ -147,4 +159,85 @@ export async function quotePackaging(input: unknown) {
     ),
     forecast,
   };
+}
+
+/**
+ * EMBALLAGES ASSOCIÉS À LA RECETTE pour une ligne de commande (ou un devis).
+ * Le serveur décide seul : les emballages obligatoires du format sont toujours
+ * comptés ; le client ne peut qu'AJOUTER les options proposées (identifiants).
+ * Prix figés : coût actuel de l'emballage + marge de l'atelier.
+ *
+ * strict (commande) : une option inconnue est refusée (400) ;
+ * sinon (devis) : ignorée.
+ */
+export async function priceRecipePackaging(
+  variant: { packaging?: VariantPackaging[] | null },
+  ctx: PackagingContext,
+  selectedOptions: unknown,
+  marginPercent: number,
+  { strict = true }: { strict?: boolean } = {}
+): Promise<PricedPackagingLine[]> {
+  const config = (variant.packaging || []).filter((l) => appliesToUnit(l.appliesTo, ctx.unit));
+  if (
+    selectedOptions !== undefined &&
+    selectedOptions !== null &&
+    !Array.isArray(selectedOptions)
+  ) {
+    if (strict) {
+      throw createError('Options d’emballage invalides', 400);
+    }
+    selectedOptions = [];
+  }
+  const asked = [...new Set(((selectedOptions as unknown[]) || []).map((x) => String(x)))];
+  const optional = new Set(config.filter((l) => !l.required).map((l) => String(l.packagingId)));
+  const unknown = asked.filter((id) => !optional.has(id));
+  if (strict && (unknown.length > 0 || asked.length > MAX_PACKAGING_LINES)) {
+    throw createError('Option d’emballage non proposée pour cette création', 400);
+  }
+  const chosen = config.filter((l) => l.required || asked.includes(String(l.packagingId)));
+  if (chosen.length === 0) {
+    return [];
+  }
+  const docs = await Ingredient.find({
+    _id: { $in: chosen.map((l) => l.packagingId) },
+    kind: 'packaging',
+    isActive: true,
+  });
+  const byId = new Map(docs.map((d) => [d._id.toString(), d]));
+  const lines: PricedPackagingLine[] = [];
+  for (const l of chosen) {
+    const doc = byId.get(String(l.packagingId));
+    if (!doc) {
+      // emballage supprimé du module : pas de prix inventé, l'atelier le voit dans la recette
+      continue;
+    }
+    const unitCost = round(doc.pricePerUnit || 0, 4);
+    const unitPrice = packagingSalePrice(unitCost, marginPercent);
+    const quantity = packagingCount(l, ctx);
+    lines.push({
+      packagingId: doc._id,
+      name: doc.name,
+      rule: l.rule,
+      lotSize: l.rule === 'per_lot' ? (l.lotSize ?? 1) : null,
+      required: l.required,
+      quantity,
+      unitCost,
+      marginPercent,
+      unitPrice,
+      total: packagingLineTotal(quantity, unitPrice),
+    });
+  }
+  return lines;
+}
+
+/** Lignes de stock : nombre total d'emballages de la recette pour cet article. */
+export function recipePackagingForecastLine(
+  lines: { packagingId: unknown; quantity: number }[],
+  label: string
+): ForecastLine | null {
+  return packagingForecastLine(
+    lines.filter((l) => l.quantity > 0),
+    1,
+    label
+  );
 }

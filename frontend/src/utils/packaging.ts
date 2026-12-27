@@ -1,7 +1,8 @@
 /**
  * Emballages (boîte, sachet, caissette…) : gérés comme des ingrédients
- * (sources, prix moyen, stock, achats) mais choisis pour chaque article
- * d'une commande. Leur coût s'ajoute au total, jamais au prix de la recette.
+ * (sources, prix moyen, stock, achats). Associés à une recette, ils entrent dans
+ * son prix de revient (avec la marge) ; ajoutés « en plus » sur un article de
+ * commande, ils s'ajoutent au prix coûtant.
  */
 export type PackagingType =
   | 'box'

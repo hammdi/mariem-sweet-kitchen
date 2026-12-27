@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { Order, itemProductTotal } from '../models/Order';
+import { Order, itemProductTotal, itemRecipePackagingTotal } from '../models/Order';
 import { Recipe } from '../models/Recipe';
 import { StockHistory } from '../models/StockHistory';
 import { AvailabilityBlock } from '../models/AvailabilityBlock';
@@ -19,7 +19,8 @@ import {
   restoreStockForOrder,
 } from '../services/stockMovementService';
 import { assertRecipeUnits } from '../services/recipeUnitValidation';
-import { resolvePackaging } from '../services/packagingService';
+import { priceRecipePackaging, resolvePackaging } from '../services/packagingService';
+import { PricedPackagingLine, shareOrderPackaging } from '../services/recipePackaging';
 import { ResolvedSale, resolveSale } from '../services/commercialPricing';
 import { planForNewItem, storeLeftover } from '../services/finishedStockService';
 import { roundQty } from '../services/unitService';
@@ -41,6 +42,49 @@ import { changeOrderStatus, PREPARATION_STARTED } from '../services/orderWorkflo
 import { idempotent } from '../middleware/idempotency';
 
 const router = express.Router();
+
+/** Emballages associés à la recette pour une ligne : obligatoires + options choisies. */
+const recipePackagingFor = (
+  variant: Parameters<typeof priceRecipePackaging>[0],
+  resolved: ResolvedSale,
+  options: unknown,
+  marginPercent: number
+) =>
+  priceRecipePackaging(
+    variant,
+    {
+      unit: resolved.sale.unit,
+      quantity: resolved.sale.quantity,
+      recipeQuantity: resolved.recipeQuantity,
+    },
+    options,
+    marginPercent
+  );
+
+/** « par commande » compté une seule fois sur toute la commande (une boîte pour plusieurs produits). */
+function applySharedPackaging(items: { recipePackaging?: PricedPackagingLine[] }[]) {
+  const shared = shareOrderPackaging(items.map((i) => i.recipePackaging || []));
+  items.forEach((item, i) => {
+    if (item.recipePackaging) {
+      item.recipePackaging = shared[i];
+    }
+  });
+}
+
+/** Un emballage déjà compté par la recette ne peut pas être ajouté en plus (double comptage). */
+function assertNoDoublePackaging(
+  extra: { packagingId: unknown; name: string }[],
+  recipeLines: { packagingId: unknown }[] | undefined
+) {
+  const counted = new Set((recipeLines || []).map((l) => String(l.packagingId)));
+  const dup = extra.find((e) => counted.has(String(e.packagingId)));
+  if (dup) {
+    throw createError(
+      `« ${dup.name} » est déjà compté dans les emballages de la recette : ne l’ajoutez pas une deuxième fois`,
+      400
+    );
+  }
+}
 
 /** Vente enregistrée sur l'article : au détail, ou entière avec remise de palier ; sinon rien (comme avant). */
 const storedSale = (r: ResolvedSale) =>
@@ -135,6 +179,13 @@ router.post(
       // vente entière, à la portion ou à la pièce selon les réglages de la taille
       // (prix dégressif compris), puis plan de production (portions déjà prêtes)
       const resolved = resolveSale(recipe.variants[item.variantIndex], price.total, item);
+      // emballages : décidés par le serveur (obligatoires) + options proposées cochées
+      const recipePackaging = await recipePackagingFor(
+        recipe.variants[item.variantIndex],
+        resolved,
+        item.packagingOptions,
+        price.marginPercent
+      );
 
       orderItems.push({
         recipeId: item.recipeId,
@@ -142,6 +193,7 @@ router.post(
         quantity: resolved.recipeQuantity,
         sale: storedSale(resolved),
         production: await planForNewItem(recipe, item.variantIndex, resolved.sale),
+        ...(recipePackaging.length ? { recipePackaging } : {}),
         clientOfferedIngredients: item.clientOfferedIngredients || [],
         clientProvidedIngredients: [],
         calculatedPrice: {
@@ -154,6 +206,8 @@ router.post(
         priceSnapshot: PriceCalculationService.snapshotOf(price),
       });
     }
+
+    applySharedPackaging(orderItems);
 
     // Rattacher a une fiche client existante (meme numero normalise) — jamais de creation auto
     const normalizedPhone = normalizePhone(clientPhone);
@@ -193,7 +247,9 @@ router.post(
             ? `au détail (${item.sale.unit === 'portion' ? 'portions' : 'pièces'})`
             : `Variant ${item.variantIndex + 1}`,
           quantity: item.sale?.quantity ?? item.quantity,
-          unitPrice: itemProductTotal(item) / (item.sale?.quantity ?? item.quantity),
+          unitPrice:
+            (itemProductTotal(item) + itemRecipePackagingTotal(item)) /
+            (item.sale?.quantity ?? item.quantity),
         };
       }),
     });
@@ -218,6 +274,15 @@ router.post(
             quantity: item.sale?.quantity ?? item.quantity,
             unit: item.sale?.unit || 'whole',
             total: itemProductTotal(item),
+            // emballages compris dans le total (noms et quantités, jamais leur coût)
+            packaging: (item.recipePackaging || [])
+              .filter((p: PricedPackagingLine) => p.quantity > 0)
+              .map((p: PricedPackagingLine) => ({
+                name: p.name,
+                quantity: p.quantity,
+                required: p.required,
+              })),
+            packagingTotal: itemRecipePackagingTotal(item),
           })),
         },
       },
@@ -279,6 +344,13 @@ router.post(
           item.clientProvidedIngredients || []
         );
         const resolved = resolveSale(recipe.variants[item.variantIndex], price.total, item);
+        const recipePackaging = await recipePackagingFor(
+          recipe.variants[item.variantIndex],
+          resolved,
+          item.packagingOptions,
+          price.marginPercent
+        );
+        assertNoDoublePackaging(packaging, recipePackaging);
 
         orderItems.push({
           recipeId: item.recipeId,
@@ -286,6 +358,7 @@ router.post(
           quantity: resolved.recipeQuantity,
           sale: storedSale(resolved),
           production: await planForNewItem(recipe, item.variantIndex, resolved.sale),
+          ...(recipePackaging.length ? { recipePackaging } : {}),
           clientOfferedIngredients: item.clientProvidedIngredients || [],
           clientProvidedIngredients: item.clientProvidedIngredients || [],
           calculatedPrice: {
@@ -353,6 +426,8 @@ router.post(
       }
     }
 
+    applySharedPackaging(orderItems as { recipePackaging?: PricedPackagingLine[] }[]);
+
     const order = new Order({
       clientId: client?._id || null,
       clientName,
@@ -385,7 +460,9 @@ router.post(
             ? `au détail (${item.sale.unit === 'portion' ? 'portions' : 'pièces'})`
             : 'Custom',
           quantity: item.sale?.quantity ?? item.quantity,
-          unitPrice: itemProductTotal(item) / (item.sale?.quantity ?? item.quantity),
+          unitPrice:
+            (itemProductTotal(item) + itemRecipePackagingTotal(item)) /
+            (item.sale?.quantity ?? item.quantity),
         };
       }),
     });
@@ -544,6 +621,7 @@ router.get(
           ],
         },
         { path: 'items.packaging.packagingId', select: 'name stockQuantity unit' },
+        { path: 'items.recipePackaging.packagingId', select: 'name stockQuantity unit' },
       ]
     );
 
@@ -762,6 +840,7 @@ router.put(
         throw createError('Article introuvable', 400);
       }
       item.packaging = await resolvePackaging(u.packaging, item.packaging || []);
+      assertNoDoublePackaging(item.packaging, item.recipePackaging);
     }
     order.markModified('items');
     await order.save(); // total recalculé (hook pre-save)

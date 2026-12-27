@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
@@ -24,6 +24,7 @@ import {
 import api from '../../services/api';
 import { PageHeader } from '../../components/ui';
 import PackagingPicker, { usePackagingOptions } from '../../components/admin/PackagingPicker';
+import RecipePackagingLines from '../../components/admin/RecipePackagingLines';
 import { color, radius, shadow, transition } from '../../theme/tokens';
 import { formatDT } from '../../utils/format';
 import type { Quote } from '../../types/admin';
@@ -35,7 +36,8 @@ interface Line {
   recipeId: string;
   variantIndex: number;
   quantity: number;
-  packaging: PackagingChoice[];
+  packaging: PackagingChoice[]; // emballage en plus (prix coûtant)
+  packagingOptions: string[]; // options d'emballage de la recette choisies
 }
 
 let nextKey = 1;
@@ -45,6 +47,7 @@ const newLine = (): Line => ({
   variantIndex: 0,
   quantity: 1,
   packaging: [],
+  packagingOptions: [],
 });
 
 const Row = ({ label, value, strong }: { label: string; value: string; strong?: boolean }) => (
@@ -92,6 +95,13 @@ export default function PriceCalculatorPage() {
       prev.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
+        // autre recette ou taille : les options d'emballage proposées changent
+        if (
+          !patch.packagingOptions &&
+          (next.recipeId !== l.recipeId || next.variantIndex !== l.variantIndex)
+        ) {
+          next.packagingOptions = [];
+        }
         // nouvelle taille : les emballages « par portion » suivent le nombre de portions
         const before = portionsOf(l);
         const after = portionsOf(next);
@@ -123,6 +133,7 @@ export default function PriceCalculatorPage() {
                   variantIndex: l.variantIndex,
                   quantity: l.quantity,
                   packaging: l.packaging.filter((p) => p.quantity > 0),
+                  packagingOptions: l.packagingOptions,
                 }
               : {}
           ),
@@ -135,18 +146,8 @@ export default function PriceCalculatorPage() {
     return () => clearTimeout(timer);
   }, [lines]);
 
-  // Détail agrégé : ingrédients, électricité, eau, marge (× quantités)
-  const breakdown = useMemo(() => {
-    const t = { ingredientsCost: 0, electricityCost: 0, waterCost: 0, margin: 0 };
-    (quote?.lines || []).forEach((l) => {
-      if (!l?.breakdown) return;
-      t.ingredientsCost += l.breakdown.ingredientsCost * l.quantity;
-      t.electricityCost += l.breakdown.electricityCost * l.quantity;
-      t.waterCost += l.breakdown.waterCost * l.quantity;
-      t.margin += l.breakdown.margin * l.quantity;
-    });
-    return t;
-  }, [quote]);
+  // Détail du prix de revient : calculé par le serveur (mêmes règles que la commande)
+  const costing = quote?.costing;
 
   const filled = lines.filter((l) => l.recipeId);
   const quoted = (quote?.lines || []).filter(Boolean);
@@ -159,6 +160,7 @@ export default function PriceCalculatorPage() {
       variantIndex: l.variantIndex,
       quantity: l.quantity,
       packaging: l.packaging.filter((p) => p.quantity > 0),
+      packagingOptions: l.packagingOptions,
     }));
     navigate('/admin/orders/new', { state: { items } });
   };
@@ -171,8 +173,14 @@ export default function PriceCalculatorPage() {
         l
           ? [
               `• ${l.label} (${l.sizeName}) × ${l.quantity} : ${formatDT(l.lineTotal)}` +
+                ((l.recipePackaging || []).some((p) => p.quantity > 0)
+                  ? `\n   dont emballage ${(l.recipePackaging || [])
+                      .filter((p) => p.quantity > 0)
+                      .map((p) => `${p.name} × ${p.quantity}`)
+                      .join(', ')} : ${formatDT(l.recipePackagingTotal || 0)}`
+                  : '') +
                 ((l.packagingUnitCost || 0) > 0
-                  ? `\n   dont emballage ${formatDT((l.packagingUnitCost || 0) * l.quantity)}`
+                  ? `\n   dont emballage en plus ${formatDT((l.packagingUnitCost || 0) * l.quantity)}`
                   : ''),
             ]
           : []
@@ -337,6 +345,14 @@ export default function PriceCalculatorPage() {
                         <Add fontSize="small" />
                       </IconButton>
                     </Box>
+                    {q && (
+                      <RecipePackagingLines
+                        counted={q.recipePackaging || []}
+                        offers={q.packagingOffers || []}
+                        selected={l.packagingOptions}
+                        onChange={(packagingOptions) => update(l.key, { packagingOptions })}
+                      />
+                    )}
                     <Divider sx={{ my: 2 }} />
                     <PackagingPicker
                       value={l.packaging}
@@ -344,6 +360,7 @@ export default function PriceCalculatorPage() {
                       options={packagingOptions}
                       portions={portionsOf(l)}
                       itemQuantity={l.quantity}
+                      excludeIds={(q?.recipePackaging || []).map((p) => p.packagingId)}
                     />
                     {q && (
                       <Box
@@ -361,8 +378,10 @@ export default function PriceCalculatorPage() {
                         <Typography variant="body2" sx={{ color: color.inkSoft }}>
                           {q.quantity} × ({formatDT(q.unitPrice)}
                           {(q.packagingUnitCost || 0) > 0 &&
-                            ` + ${formatDT(q.packagingUnitCost)} emballage`}
+                            ` + ${formatDT(q.packagingUnitCost)} emballage en plus`}
                           )
+                          {(q.recipePackagingTotal || 0) > 0 &&
+                            ` + ${formatDT(q.recipePackagingTotal)} emballages recette`}
                         </Typography>
                         <Typography sx={{ fontWeight: 800, color: color.primaryDark }}>
                           {formatDT(q.lineTotal)}
@@ -431,16 +450,37 @@ export default function PriceCalculatorPage() {
               )}
 
               <Divider sx={{ my: 1.5 }} />
-              <Row label="Ingrédients" value={formatDT(breakdown.ingredientsCost)} />
-              <Row label="Électricité" value={formatDT(breakdown.electricityCost)} />
-              <Row label="Eau" value={formatDT(breakdown.waterCost)} />
-              <Row label="Marge" value={formatDT(breakdown.margin)} />
-              <Row label="Produits" value={formatDT(quote.productsTotal)} strong />
-              <Row
-                label="Emballage"
-                value={(quote.packagingTotal || 0) > 0 ? formatDT(quote.packagingTotal) : '—'}
-                strong
-              />
+              {costing && (
+                <Box data-testid="calc-costing">
+                  <Row label="Ingrédients" value={formatDT(costing.ingredientsCost, 3)} />
+                  <Row
+                    label="Charges (électricité + eau)"
+                    value={formatDT(costing.chargesCost, 3)}
+                  />
+                  <Row
+                    label="Emballages de la recette"
+                    value={formatDT(costing.packagingCost, 3)}
+                  />
+                  <Row label="Coût de revient" value={formatDT(costing.costPrice, 3)} strong />
+                  <Row
+                    label={`Marge (${costing.marginPercent} %)`}
+                    value={formatDT(costing.margin, 3)}
+                  />
+                  {costing.savings > 0 && (
+                    <Row
+                      label="Remise prix dégressif"
+                      value={`− ${formatDT(costing.savings, 3)}`}
+                    />
+                  )}
+                  <Row label="Prix de vente" value={formatDT(costing.salePrice, 3)} strong />
+                </Box>
+              )}
+              {(quote.packagingTotal || 0) > 0 && (
+                <Row
+                  label="Emballage en plus (prix coûtant)"
+                  value={formatDT(quote.packagingTotal, 3)}
+                />
+              )}
               <Divider sx={{ my: 1.5 }} />
               <Row label="Total" value={formatDT(quote.total)} strong />
               {(quote.stockNeeds || []).some((n) => n.status === 'missing') && (

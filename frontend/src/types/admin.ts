@@ -80,6 +80,21 @@ export interface StockNeed {
   pricePerUnit: number;
 }
 
+/** Emballage associé à la recette, prix figés (coût + marge). */
+export interface RecipePackagingLine {
+  packagingId: string;
+  name: string;
+  rule: 'per_order' | 'per_unit' | 'per_lot' | 'per_size';
+  lotSize: number | null;
+  required: boolean;
+  quantity: number;
+  unitCost: number;
+  marginPercent: number;
+  unitPrice: number;
+  total: number;
+  sharedWithItem?: number | null;
+}
+
 export interface QuoteLine {
   label: string;
   sizeName: string;
@@ -125,7 +140,11 @@ export interface QuoteLine {
     unitPrice: number;
     total: number;
   }[];
-  packagingUnitCost?: number; // emballage pour 1 article
+  packagingUnitCost?: number; // emballage supplémentaire pour 1 article (prix coûtant)
+  recipePackaging?: RecipePackagingLine[]; // emballages de la recette comptés
+  packagingOffers?: RecipePackagingLine[]; // options proposées (prix si choisies)
+  recipePackagingTotal?: number;
+  recipePackagingCost?: number;
   breakdown?: {
     ingredientsCost: number;
     electricityCost: number;
@@ -138,7 +157,18 @@ export interface Quote {
   lines: (QuoteLine | null)[];
   itemsTotal: number; // produits + emballages
   productsTotal?: number;
-  packagingTotal?: number;
+  recipePackagingTotal?: number; // emballages de la recette (marge comprise)
+  packagingTotal?: number; // emballage supplémentaire (prix coûtant)
+  costing?: {
+    ingredientsCost: number;
+    chargesCost: number;
+    packagingCost: number;
+    costPrice: number;
+    marginPercent: number;
+    margin: number;
+    savings: number;
+    salePrice: number;
+  };
   feesTotal: number;
   total: number;
   stockNeeds: StockNeed[];

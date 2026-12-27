@@ -30,9 +30,23 @@ export interface PublicTier {
   percentOff: number;
 }
 
+/** Emballage d'une taille tel que publié : prix client (coût + marge), jamais le coût. */
+export type PackagingRule = 'per_order' | 'per_unit' | 'per_lot' | 'per_size';
+export interface PublicPackaging {
+  id: string;
+  name: string;
+  rule: PackagingRule;
+  quantity: number;
+  lotSize: number | null;
+  appliesTo: 'all' | 'whole' | 'retail';
+  required: boolean; // false : option proposée en supplément
+  unitSalePrice: number | null; // prix d'un emballage (null si les prix sont masqués)
+}
+
 export interface CatalogVariant {
   sizeName: string;
   portions: number;
+  packaging?: PublicPackaging[];
   weightGrams: number | null;
   dimensions: string;
   saleMode: string;
@@ -51,7 +65,9 @@ export interface CatalogItem {
   recommendations: string[];
   leadTimeHours: number | null;
   variants: CatalogVariant[];
-  fromPrice: { price: number; unit: SaleUnit } | null;
+  // prix d'appel : emballage obligatoire par unité compris ; packagingExtra : autres
+  // emballages obligatoires (par commande, lot, taille) pour la quantité minimale
+  fromPrice: { price: number; unit: SaleUnit; packagingExtra?: number } | null;
   discount?: { minQuantity: number; unit: SaleUnit; percentOff: number } | null;
 }
 
@@ -82,7 +98,14 @@ export interface SaleFormat {
   step: number;
   customQuantity: boolean;
   tiers: PublicTier[]; // seulement pour le format principal de la taille
+  unitsPerRecipe: number; // unités par taille préparée (1 pour un entier)
+  packaging: PublicPackaging[]; // emballages qui concernent ce format
 }
+
+const packagingOf = (v: CatalogVariant, unit: SaleUnit) =>
+  (v.packaging || []).filter(
+    (p) => p.appliesTo === 'all' || (p.appliesTo === 'whole') === (unit === 'whole')
+  );
 
 export function saleFormats(item: CatalogItem): SaleFormat[] {
   return item.variants.flatMap((v, i) => {
@@ -98,6 +121,8 @@ export function saleFormats(item: CatalogItem): SaleFormat[] {
         step: v.sale.step,
         customQuantity: v.sale.customQuantity,
         tiers: v.sale.tiers || [],
+        unitsPerRecipe: v.sale.unitsPerRecipe,
+        packaging: packagingOf(v, v.sale.unit),
       });
     }
     if (v.sale.unit === 'whole' || v.sale.allowWhole) {
@@ -112,6 +137,8 @@ export function saleFormats(item: CatalogItem): SaleFormat[] {
         customQuantity: v.sale.customQuantity,
         // « entier » en plus d'une vente à la portion : pas de palier (comme le serveur)
         tiers: v.sale.unit === 'whole' ? v.sale.tiers || [] : [],
+        unitsPerRecipe: 1,
+        packaging: packagingOf(v, 'whole'),
       });
     }
     return out;
@@ -157,6 +184,84 @@ export function priceForQuantity(
   };
 }
 
+/** Nombre d'emballages pour une quantité — même règle que le serveur (recipePackaging). */
+export function packagingCount(
+  p: Pick<PublicPackaging, 'quantity' | 'rule' | 'lotSize'>,
+  quantity: number,
+  recipeQuantity: number
+) {
+  const n =
+    p.rule === 'per_unit'
+      ? p.quantity * quantity
+      : p.rule === 'per_lot'
+        ? p.quantity * Math.ceil(quantity / Math.max(1, p.lotSize || 1))
+        : p.rule === 'per_size'
+          ? p.quantity * recipeQuantity
+          : p.quantity;
+  return roundMoney(n);
+}
+
+export interface PackagingLine {
+  id: string;
+  name: string;
+  required: boolean;
+  rule: PackagingRule;
+  count: number;
+  total: number; // au millime
+}
+
+/**
+ * Emballages d'une sélection : obligatoires + options cochées. Le serveur refait
+ * ce calcul à la commande (le navigateur n'est jamais la référence).
+ */
+export function packagingForQuantity(
+  f: Pick<SaleFormat, 'packaging' | 'unit' | 'unitsPerRecipe'>,
+  quantity: number,
+  selected: string[] = []
+) {
+  const recipeQuantity =
+    f.unit === 'whole' ? quantity : Math.ceil(quantity / Math.max(1, f.unitsPerRecipe));
+  const lines: PackagingLine[] = f.packaging
+    .filter((p) => p.unitSalePrice !== null && (p.required || selected.includes(p.id)))
+    .map((p) => {
+      const count = packagingCount(p, quantity, recipeQuantity);
+      return {
+        id: p.id,
+        name: p.name,
+        required: p.required,
+        rule: p.rule,
+        count,
+        total: roundMoney(count * (p.unitSalePrice as number)),
+      };
+    });
+  return { lines, total: roundMoney(lines.reduce((s, l) => s + l.total, 0)) };
+}
+
+/** Emballage obligatoire par unité vendue : compris dans le prix unitaire affiché. */
+export const perUnitPackaging = (f: Pick<SaleFormat, 'packaging'>) =>
+  f.packaging
+    .filter((p) => p.required && p.rule === 'per_unit')
+    .reduce((s, p) => s + p.quantity * (p.unitSalePrice || 0), 0);
+
+/** Supplément d'une option pour la quantité choisie. */
+export const optionPrice = (
+  f: Pick<SaleFormat, 'unit' | 'unitsPerRecipe'>,
+  p: PublicPackaging,
+  quantity: number
+) => {
+  if (p.unitSalePrice === null) return null;
+  const recipeQuantity =
+    f.unit === 'whole' ? quantity : Math.ceil(quantity / Math.max(1, f.unitsPerRecipe));
+  return roundMoney(packagingCount(p, quantity, recipeQuantity) * p.unitSalePrice);
+};
+
+export const PACKAGING_RULE_TEXT: Record<PackagingRule, string> = {
+  per_order: 'par commande',
+  per_unit: 'par unité',
+  per_lot: 'par lot',
+  per_size: 'par taille préparée',
+};
+
 /** « 5 à 9 portions », « 10 portions et plus ». */
 export const tierRangeText = (
   t: Pick<PublicTier, 'minQuantity' | 'maxQuantity'>,
@@ -191,6 +296,12 @@ export function clampQuantity(f: Pick<SaleFormat, 'minQuantity' | 'step'>, q: nu
 /** Prix d'appel du catalogue : « À partir de 7.52 DT / portion ». */
 export const fromPriceText = (item: CatalogItem) =>
   item.fromPrice ? `À partir de ${priceWithUnit(item.fromPrice.price, item.fromPrice.unit)}` : null;
+
+/** Emballage obligatoire hors prix unitaire : « + 3.15 DT d’emballage ». */
+export const fromPackagingText = (item: CatalogItem) =>
+  item.fromPrice?.packagingExtra
+    ? `+ ${formatPrice(item.fromPrice.packagingExtra)} d’emballage`
+    : null;
 
 export const formatWeight = (g: number) =>
   g >= 1000 ? `${String(parseFloat((g / 1000).toFixed(2))).replace('.', ',')} kg` : `${g} g`;

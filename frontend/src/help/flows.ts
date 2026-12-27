@@ -16,14 +16,14 @@ export const FLOWS: Record<FlowId, Flow> = {
       { emoji: '📦', label: 'Stock d’emballages', caption: 'boîtes, sachets…', tone: 'success' },
       {
         emoji: '🧾',
-        label: 'Choisi dans la commande',
-        caption: '1 par article ou 1 par portion',
+        label: 'Associé à la recette',
+        caption: 'par unité, par lot, par taille ou par commande',
         tone: 'info',
       },
       {
         emoji: '💰',
-        label: 'Ajouté au total',
-        caption: 'pas au prix de la recette',
+        label: 'Dans le prix de revient',
+        caption: 'puis la marge ; options en supplément',
         tone: 'violet',
       },
       {
@@ -33,7 +33,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         tone: 'warning',
       },
     ],
-    note: 'Exemple : cake de 8 parts dans 8 caissettes à 0,5 DT → 4 DT d’emballage par cake.',
+    note: 'Exemple : boîte de 6 à 1,20 DT, marge 97 % → 2,364 DT par boîte ; 12 muffins = 2 boîtes. Un emballage « par commande » n’est compté qu’une fois, même pour plusieurs produits.',
   },
   purchase: {
     id: 'purchase',
@@ -367,7 +367,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         tone: 'primary',
       },
     ],
-    note: 'Transport et emballage ne sont pas dans le prix des recettes : ajoutez-les à chaque commande (« Frais supplémentaires »).',
+    note: 'Les emballages associés à la recette sont dans le prix de revient (avec la marge). Le transport s’ajoute à chaque commande (« Frais supplémentaires »).',
   },
   shopping: {
     id: 'shopping',

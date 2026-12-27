@@ -33,6 +33,7 @@ import { getOrderFormIssues } from '../../utils/orderForm';
 import DateTimeField from '../../components/common/DateTimeField';
 import FeesEditor, { FeeDraft, toFees } from '../../components/admin/FeesEditor';
 import PackagingPicker, { usePackagingOptions } from '../../components/admin/PackagingPicker';
+import RecipePackagingLines from '../../components/admin/RecipePackagingLines';
 import type { PackagingChoice } from '../../utils/packaging';
 
 interface CustomIngredient {
@@ -64,7 +65,8 @@ interface OrderItemForm {
   // Common
   quantity: number;
   clientProvidedIngredients: string[];
-  packaging: PackagingChoice[]; // emballage de CET article (hors prix de la recette)
+  packaging: PackagingChoice[]; // emballage en plus de CET article (prix coûtant)
+  packagingOptions: string[]; // options d'emballage de la recette choisies
   // vente au détail : quantity = portions / pièces quand saleUnit n'est pas « whole »
   saleUnit: 'whole' | 'portion' | 'piece';
 }
@@ -83,6 +85,7 @@ const emptyItem = (): OrderItemForm => ({
   quantity: 1,
   clientProvidedIngredients: [],
   packaging: [],
+  packagingOptions: [],
   saleUnit: 'whole',
 });
 
@@ -93,6 +96,7 @@ export interface PrefilledItem {
   variantIndex: number;
   quantity: number;
   packaging: PackagingChoice[];
+  packagingOptions?: string[];
 }
 
 const ManualOrderPage = () => {
@@ -179,6 +183,15 @@ const ManualOrderPage = () => {
       prev.map((item, i) => {
         if (i !== index) return item;
         const next = { ...item, ...updates };
+        // autre recette, taille ou format : les options d'emballage proposées changent
+        if (
+          !updates.packagingOptions &&
+          (next.recipeId !== item.recipeId ||
+            next.variantIndex !== item.variantIndex ||
+            next.saleUnit !== item.saleUnit)
+        ) {
+          next.packagingOptions = [];
+        }
         // taille ou recette changée : les emballages « par portion » suivent le nombre de portions
         const before = portionsOf(item);
         const after = portionsOf(next);
@@ -266,6 +279,7 @@ const ManualOrderPage = () => {
           saleQuantity: item.quantity,
           clientProvidedIngredients: item.clientProvidedIngredients,
           packaging: item.packaging.filter((p) => p.quantity > 0),
+          packagingOptions: item.packagingOptions,
         };
       }
       return {
@@ -797,6 +811,18 @@ const ManualOrderPage = () => {
                       </Typography>
                     )}
                     {quote?.lines[itemIndex] && <QuoteLineExtras line={quote.lines[itemIndex]!} />}
+                    {item.mode === 'existing' && quote?.lines[itemIndex] && (
+                      <Box sx={{ flexBasis: '100%' }}>
+                        <RecipePackagingLines
+                          counted={quote.lines[itemIndex]!.recipePackaging || []}
+                          offers={quote.lines[itemIndex]!.packagingOffers || []}
+                          selected={item.packagingOptions}
+                          onChange={(packagingOptions) =>
+                            updateItem(itemIndex, { packagingOptions })
+                          }
+                        />
+                      </Box>
+                    )}
                   </Box>
                   {(item.mode === 'custom' || item.recipeId) && (
                     <Box sx={{ mt: 2 }}>
@@ -806,6 +832,9 @@ const ManualOrderPage = () => {
                         options={packagingOptions}
                         portions={portionsOf(item)}
                         itemQuantity={item.quantity}
+                        excludeIds={(quote?.lines[itemIndex]?.recipePackaging || []).map(
+                          (p) => p.packagingId
+                        )}
                       />
                     </Box>
                   )}
@@ -857,9 +886,22 @@ const ManualOrderPage = () => {
                                 : `${l.quantity} × ${formatDT(l.tier ? l.saleUnitPrice! : l.unitPrice)}`}
                               {(l.savings || 0) > 0 && ` (prix dégressif, −${formatDT(l.savings)})`}
                             </Typography>
+                            {(l.recipePackagingTotal || 0) > 0 && (
+                              <Typography
+                                variant="caption"
+                                sx={{ display: 'block', color: color.inkSoft }}
+                              >
+                                + emballages de la recette {formatDT(l.recipePackagingTotal)} (
+                                {(l.recipePackaging || [])
+                                  .filter((p) => p.quantity > 0)
+                                  .map((p) => `${p.name} × ${p.quantity}`)
+                                  .join(', ')}
+                                )
+                              </Typography>
+                            )}
                             {(l.packagingUnitCost || 0) > 0 && (
                               <Typography variant="caption" sx={{ color: color.inkSoft }}>
-                                + emballage {formatDT(l.packagingUnitCost)} × {l.quantity} (
+                                + emballage en plus {formatDT(l.packagingUnitCost)} × {l.quantity} (
                                 {(l.packaging || []).map((p) => p.name).join(', ')})
                               </Typography>
                             )}

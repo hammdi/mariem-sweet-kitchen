@@ -6,7 +6,7 @@ import { createError } from '../middleware/errorHandler';
 import { PopulatedVariant } from './priceCalculationService';
 import { computeConsumption, ConsumptionItem, ForecastLine } from './stockForecastService';
 import { roundQty } from './unitService';
-import { packagingForecastLine } from './packagingService';
+import { packagingForecastLine, recipePackagingForecastLine } from './packagingService';
 
 /**
  * Mouvements de stock liés aux commandes — seul endroit qui modifie le stock
@@ -26,6 +26,7 @@ const POPULATE_STOCK = [
     populate: [{ path: 'variants.ingredients.ingredientId' }],
   },
   { path: 'items.packaging.packagingId' }, // emballages : même stock que les ingrédients
+  { path: 'items.recipePackaging.packagingId' }, // emballages associés à la recette
 ];
 
 /** Lignes de consommation d'une commande déjà chargée avec POPULATE_STOCK. */
@@ -51,6 +52,11 @@ export function orderLines(order: IOrder): ForecastLine[] {
     const pack = packagingForecastLine(item.packaging || [], item.quantity, recipe.name);
     if (pack) {
       lines.push(pack);
+    }
+    // emballages associés à la recette : quantités déjà calculées pour toute la ligne
+    const recipePack = recipePackagingForecastLine(item.recipePackaging || [], recipe.name);
+    if (recipePack) {
+      lines.push(recipePack);
     }
   }
   return lines;

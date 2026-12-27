@@ -9,7 +9,19 @@ import { Appliance } from '../models/Appliance';
 import { authenticate, authorize } from '../middleware/auth';
 import { asyncHandler, createError } from '../middleware/errorHandler';
 import { round } from '../services/unitService';
-import { packagingForecastLine, quotePackaging } from '../services/packagingService';
+import {
+  packagingForecastLine,
+  priceRecipePackaging,
+  quotePackaging,
+  recipePackagingForecastLine,
+} from '../services/packagingService';
+import {
+  PricedPackagingLine,
+  VariantPackaging,
+  packagingLinesCost,
+  packagingLinesTotal,
+  shareOrderPackaging,
+} from '../services/recipePackaging';
 import { productionPlan, resolveSale } from '../services/commercialPricing';
 import { planForNewItem } from '../services/finishedStockService';
 
@@ -115,6 +127,7 @@ interface QuoteItemInput {
   packaging?: { packagingId: string; quantity: number }[];
   saleUnit?: string;
   saleQuantity?: number;
+  packagingOptions?: string[]; // options d'emballage de la recette choisies
   custom?: {
     name?: string;
     sizeName?: string;
@@ -142,13 +155,13 @@ router.post(
     const lines: any[] = [];
     const errors: string[] = [];
     const forecast: ForecastLine[] = [];
-    let itemsTotalRaw = 0; // même arrondi que Order.pre('save') : sur la somme, pas par ligne
     let productsTotalRaw = 0;
-    let packagingTotalRaw = 0;
+    let packagingTotalRaw = 0; // emballage supplémentaire (prix coûtant)
 
     for (const item of items) {
       let quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
-      let saleVariant: { portions: number; sale?: any } | null = null; // réglages de vente
+      let saleVariant: { portions: number; sale?: any; packaging?: VariantPackaging[] } | null =
+        null; // réglages de vente et emballages
       const provided = (item.clientProvidedIngredients || []).map(String);
       let variant: PopulatedVariant | null = null;
       let label = '';
@@ -230,6 +243,43 @@ router.post(
       const production = recipeDoc
         ? await planForNewItem(recipeDoc, item.variantIndex ?? 0, resolved.sale)
         : productionPlan(quantity, 1, 0);
+      // emballages associés à la recette (obligatoires + options) : coût + marge
+      const recipePackaging: PricedPackagingLine[] = saleVariant
+        ? await priceRecipePackaging(
+            saleVariant,
+            {
+              unit: resolved.sale.unit,
+              quantity: resolved.sale.quantity,
+              recipeQuantity: resolved.recipeQuantity,
+            },
+            item.packagingOptions,
+            breakdown.marginPercent,
+            { strict: false }
+          )
+        : [];
+      // options proposées au client (prix si elles sont choisies) : pour les cases à cocher
+      const packagingOffers = saleVariant
+        ? (
+            await priceRecipePackaging(
+              saleVariant,
+              {
+                unit: resolved.sale.unit,
+                quantity: resolved.sale.quantity,
+                recipeQuantity: resolved.recipeQuantity,
+              },
+              (saleVariant.packaging || [])
+                .filter((p) => !p.required)
+                .map((p) => String(p.packagingId)),
+              breakdown.marginPercent,
+              { strict: false }
+            )
+          ).filter((p) => !p.required)
+        : [];
+      // part des coûts de la recette vendue : 3 portions d'un gâteau de 8 = 3/8 du coût
+      const share =
+        resolved.sale.unit === 'whole'
+          ? resolved.sale.quantity
+          : resolved.sale.quantity / resolved.sale.unitsPerRecipe;
       lines.push({
         label,
         sizeName,
@@ -243,15 +293,21 @@ router.post(
         productTotal: resolved.productTotal,
         production,
         unitPrice: breakdown.total, // prix de la taille entière (recette), sans emballage
-        packaging: pack.lines, // quantités pour 1 article
+        packaging: pack.lines, // emballage supplémentaire : quantités pour 1 article
         packagingUnitCost: pack.unitCost,
+        recipePackaging, // emballages de la recette (complétés après partage « par commande »)
+        packagingOffers,
         portions: variant.portions || 1,
-        lineTotal: round(resolved.productTotal + pack.unitCost * quantity),
         breakdown: {
           ingredientsCost: breakdown.ingredientsCost,
           electricityCost: breakdown.electricityCost,
           waterCost: breakdown.waterCost,
           margin: breakdown.margin,
+        },
+        // coûts de la quantité vendue (avant marge), pour le détail du calculateur
+        costShare: {
+          ingredients: breakdown.ingredientsCost * share,
+          charges: (breakdown.electricityCost + breakdown.waterCost) * share,
         },
       });
       if (production.batches > 0) {
@@ -268,10 +324,55 @@ router.post(
       }
       productsTotalRaw += resolved.productTotal;
       packagingTotalRaw += pack.unitCost * quantity;
-      itemsTotalRaw += resolved.productTotal + pack.unitCost * quantity;
     }
 
-    const itemsTotal = itemsTotalRaw;
+    // emballage « par commande » : une seule fois pour toute la commande
+    const priced = lines.filter((l) => l !== null);
+    const shared = shareOrderPackaging(priced.map((l) => l.recipePackaging));
+    let recipePackagingTotalRaw = 0;
+    let recipePackagingCostRaw = 0;
+    let ingredientsCostRaw = 0;
+    let chargesCostRaw = 0;
+    let savingsRaw = 0;
+    priced.forEach((l, i) => {
+      l.recipePackaging = shared[i];
+      l.recipePackagingTotal = packagingLinesTotal(shared[i]);
+      l.recipePackagingCost = packagingLinesCost(shared[i]);
+      l.lineTotal = round(
+        l.productTotal + l.recipePackagingTotal + l.packagingUnitCost * l.quantity
+      );
+      recipePackagingTotalRaw += l.recipePackagingTotal;
+      recipePackagingCostRaw += l.recipePackagingCost;
+      ingredientsCostRaw += l.costShare.ingredients;
+      chargesCostRaw += l.costShare.charges;
+      savingsRaw += l.savings || 0;
+    });
+    // stock : mêmes lignes que la commande (documents des emballages chargés)
+    const packIds = [...new Set(shared.flat().map((p) => String(p.packagingId)))];
+    if (packIds.length) {
+      const docs = new Map(
+        (await Ingredient.find({ _id: { $in: packIds } })).map((d) => [d._id.toString(), d])
+      );
+      priced.forEach((l, i) => {
+        const stockLine = recipePackagingForecastLine(
+          shared[i].map((p) => ({
+            packagingId: docs.get(String(p.packagingId)),
+            quantity: p.quantity,
+          })),
+          l.label
+        );
+        if (stockLine) {
+          forecast.push(stockLine);
+        }
+      });
+    }
+
+    // même arrondi que Order.pre('save') : sur la somme, pas par ligne
+    const itemsTotal = productsTotalRaw + recipePackagingTotalRaw + packagingTotalRaw;
+    // prix de revient (ingrédients + charges + emballages de la recette), puis marge :
+    // la marge affichée est l'écart réel avec le prix de vente (remises de palier à part)
+    const costPrice = ingredientsCostRaw + chargesCostRaw + recipePackagingCostRaw;
+    const salePrice = productsTotalRaw + recipePackagingTotalRaw;
     const feesTotal = fees.reduce((s, f) => s + (Number(f.amount) > 0 ? Number(f.amount) : 0), 0);
 
     res.json({
@@ -280,7 +381,18 @@ router.post(
         lines,
         itemsTotal: round(itemsTotal), // produits + emballages
         productsTotal: round(productsTotalRaw),
-        packagingTotal: round(packagingTotalRaw),
+        recipePackagingTotal: round(recipePackagingTotalRaw), // emballages de la recette (marge comprise)
+        packagingTotal: round(packagingTotalRaw), // emballage supplémentaire (prix coûtant)
+        costing: {
+          ingredientsCost: round(ingredientsCostRaw),
+          chargesCost: round(chargesCostRaw), // électricité + eau
+          packagingCost: round(recipePackagingCostRaw),
+          costPrice: round(costPrice),
+          marginPercent: settings.marginPercent,
+          margin: round(salePrice + savingsRaw - costPrice),
+          savings: round(savingsRaw),
+          salePrice: round(salePrice),
+        },
         feesTotal: round(feesTotal),
         total: round(itemsTotal + feesTotal),
         // stock disponible pour cette nouvelle commande, apres les commandes deja prevues avant

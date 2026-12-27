@@ -160,6 +160,14 @@ router.post(
         dimensions: v.dimensions,
         saleMode: v.saleMode,
         sale: v.sale,
+        packaging: v.packaging?.map((p) => ({
+          packagingId: p.packagingId,
+          quantity: p.quantity,
+          rule: p.rule,
+          lotSize: p.lotSize ?? null,
+          appliesTo: p.appliesTo,
+          required: p.required,
+        })),
         ingredients: v.ingredients.map((i) => ({
           ingredientId: i.ingredientId,
           quantity: i.quantity,

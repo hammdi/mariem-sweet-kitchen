@@ -1,5 +1,12 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 import { SaleTier, TIER_TYPES, tierProblems } from '../services/saleTiers';
+import {
+  PACKAGING_RULES,
+  PACKAGING_SCOPES,
+  PackagingRule,
+  PackagingScope,
+  packagingProblems,
+} from '../services/recipePackaging';
 
 // Ingrédient dans un variant (avec quantité spécifique à cette taille)
 export interface IVariantIngredient {
@@ -27,6 +34,18 @@ export interface IRecipeVariant {
   // VENTE (information commerciale) — distincte de la recette (production) :
   // la recette reste « portions » pour les ingrédients ; ici, ce que le client achète.
   sale?: IVariantSale;
+  // Emballages associés (module Emballages) : comptés dans le prix de revient,
+  // obligatoires ou proposés en option au client. Voir services/recipePackaging.ts.
+  packaging?: IVariantPackaging[];
+}
+
+export interface IVariantPackaging {
+  packagingId: Types.ObjectId;
+  quantity: number;
+  rule: PackagingRule;
+  lotSize?: number | null; // pour « par lot » : unités par emballage
+  appliesTo: PackagingScope; // tous les formats, entier seulement, au détail seulement
+  required: boolean; // false : option proposée au client (supplément)
 }
 
 export const SALE_UNITS = ['whole', 'portion', 'piece'] as const;
@@ -141,6 +160,22 @@ const recipeVariantSchema = new Schema<IRecipeVariant>(
       ),
       default: undefined,
     },
+    packaging: {
+      type: [
+        new Schema<IVariantPackaging>(
+          {
+            packagingId: { type: Schema.Types.ObjectId, ref: 'Ingredient', required: true },
+            quantity: { type: Number, required: true, min: 0, max: 1000 },
+            rule: { type: String, enum: PACKAGING_RULES, required: true },
+            lotSize: { type: Number, default: null },
+            appliesTo: { type: String, enum: PACKAGING_SCOPES, default: 'all' },
+            required: { type: Boolean, default: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
     weightGrams: { type: Number, min: 0, max: 100000 },
     dimensions: { type: String, trim: true, maxlength: 40 },
     saleMode: { type: String, trim: true, maxlength: 40 },
@@ -243,6 +278,13 @@ recipeSchema.pre('validate', function () {
       this.invalidate(
         `variants.${i}.sale.tiers`,
         `${v.sizeName || `Taille ${i + 1}`} : ${problems[0]}`
+      );
+    }
+    const packProblems = packagingProblems(v.packaging);
+    if (packProblems.length) {
+      this.invalidate(
+        `variants.${i}.packaging`,
+        `${v.sizeName || `Taille ${i + 1}`} : ${packProblems[0]}`
       );
     }
   });

@@ -1,4 +1,4 @@
-import { CatalogItem } from './catalogService';
+import { CatalogItem, perUnitPackaging } from './catalogService';
 import { BRAND_FILES } from '../config/brand';
 import { PublicProfile } from '../models/BusinessProfile';
 import { UNIT_LABELS } from './commercialPricing';
@@ -90,10 +90,11 @@ function businessJsonLd(ctx: SeoContext) {
 }
 
 /** Prix dégressifs visibles sur la fiche : un prix unitaire par tranche de quantité. */
-const tierSpecs = (v: CatalogItem['variants'][number], unitText: string) =>
+// prix affichés = prix unitaire + emballage obligatoire par unité (comme la fiche)
+const tierSpecs = (v: CatalogItem['variants'][number], unitText: string, pack = 0) =>
   v.sale.tiers.map((t) => ({
     '@type': 'UnitPriceSpecification',
-    price: money(t.unitSalePrice),
+    price: money(t.unitSalePrice + pack),
     priceCurrency: 'TND',
     referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitText },
     eligibleQuantity: {
@@ -110,34 +111,36 @@ function productJsonLd(ctx: SeoContext, item: CatalogItem, url: string) {
     const out = [];
     if (v.sale.unitSalePrice !== null && v.sale.unit !== 'whole') {
       const unit = UNIT_LABELS[v.sale.unit].one;
+      const pack = perUnitPackaging(v.packaging, v.sale.unit);
       out.push({
         '@type': 'Offer',
         name: `${v.sizeName} — à la ${unit}`,
-        price: money(v.sale.unitSalePrice),
+        price: money(v.sale.unitSalePrice + pack),
         priceCurrency: 'TND',
         url,
         priceSpecification: (() => {
           const normal = {
             '@type': 'UnitPriceSpecification',
-            price: money(v.sale.unitSalePrice),
+            price: money(v.sale.unitSalePrice + pack),
             priceCurrency: 'TND',
             referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitText: unit },
           };
-          const tiers = tierSpecs(v, unit);
+          const tiers = tierSpecs(v, unit, pack);
           return tiers.length ? [normal, ...tiers] : normal;
         })(),
       });
     }
     if (v.price !== null && (v.sale.unit === 'whole' || v.sale.allowWhole)) {
+      const pack = perUnitPackaging(v.packaging, 'whole');
       out.push({
         '@type': 'Offer',
         name: v.sale.wholeLabel || v.sizeName,
-        price: money(v.price),
+        price: money(v.price + pack),
         priceCurrency: 'TND',
         url,
         // paliers seulement si l'entier est le format principal (même règle que la commande)
         ...(v.sale.unit === 'whole' && v.sale.tiers.length
-          ? { priceSpecification: tierSpecs(v, UNIT_LABELS.whole.one) }
+          ? { priceSpecification: tierSpecs(v, UNIT_LABELS.whole.one, pack) }
           : {}),
       });
     }

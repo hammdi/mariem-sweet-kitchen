@@ -236,10 +236,20 @@ const OrderDetailPage = () => {
       (t: number, p: { quantity: number; unitPrice: number }) => t + p.quantity * p.unitPrice,
       0
     );
-  const packagingTotal =
+  // emballages de la recette (figés à la commande, marge comprise)
+  const recipePackTotal = (item: any) =>
+    Math.round(
+      (item.recipePackaging || []).reduce((t: number, p: { total: number }) => t + p.total, 0) *
+        1000
+    ) / 1000;
+  const extraPackagingTotal =
     Math.round(
       order.items.reduce((t: number, it: any) => t + packCost(it) * it.quantity, 0) * 1000
     ) / 1000;
+  const recipePackagingTotal =
+    Math.round(order.items.reduce((t: number, it: any) => t + recipePackTotal(it), 0) * 1000) /
+    1000;
+  const packagingTotal = Math.round((extraPackagingTotal + recipePackagingTotal) * 1000) / 1000;
   const itemsTotal =
     Math.round((order.totalPrice - fees.reduce((t, f) => t + (f.amount || 0), 0)) * 1000) / 1000;
 
@@ -963,9 +973,39 @@ const OrderDetailPage = () => {
                       bgcolor: color.surfaceMuted,
                     }}
                   >
+                    {(item.recipePackaging || []).length > 0 && (
+                      <Box sx={{ mb: 1.25 }} data-testid={`item-recipe-packaging-${itemIndex}`}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Typography variant="subtitle2" sx={{ flex: 1 }}>
+                            📦 Emballages de la recette
+                          </Typography>
+                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                            {formatDT(recipePackTotal(item), 3)}
+                          </Typography>
+                        </Box>
+                        {(item.recipePackaging || []).map((p: any) => (
+                          <Line
+                            key={`${String(p.packagingId)}-${p.rule}`}
+                            label={`${p.name} × ${parseFloat(p.quantity.toFixed(3))} · ${
+                              {
+                                per_order: 'par commande',
+                                per_unit: 'par unité',
+                                per_lot: `par lot de ${p.lotSize}`,
+                                per_size: 'par taille',
+                              }[p.rule as string] || ''
+                            }${p.required ? '' : ' · option client'}${
+                              p.sharedWithItem !== null && p.sharedWithItem !== undefined
+                                ? ` · déjà compté sur l’article ${p.sharedWithItem + 1}`
+                                : ''
+                            } — coût ${formatDT(p.unitCost, 3)} + ${p.marginPercent} %`}
+                            value={formatDT(p.total, 3)}
+                          />
+                        ))}
+                      </Box>
+                    )}
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <Typography variant="subtitle2" sx={{ flex: 1 }}>
-                        🎁 Emballage
+                        🎁 Emballage en plus
                       </Typography>
                       {packCost(item) > 0 && (
                         <Typography variant="body2" sx={{ fontWeight: 700 }}>
@@ -975,7 +1015,7 @@ const OrderDetailPage = () => {
                     </Box>
                     {(item.packaging || []).length === 0 ? (
                       <Typography variant="body2" sx={{ color: color.inkSoft, mt: 0.5 }}>
-                        Aucun emballage choisi.
+                        Aucun emballage en plus.
                       </Typography>
                     ) : (
                       (item.packaging || []).map((p: any) => (
@@ -1057,7 +1097,12 @@ const OrderDetailPage = () => {
           {/* Total = produits + frais (transport, emballage… modifiables après création) */}
           <Card sx={{ p: 2.25 }} data-testid="order-total-card">
             <Line label="Produits" value={formatDT(itemsTotal - packagingTotal)} />
-            {packagingTotal > 0 && <Line label="Emballage" value={formatDT(packagingTotal)} />}
+            {recipePackagingTotal > 0 && (
+              <Line label="Emballages de la recette" value={formatDT(recipePackagingTotal)} />
+            )}
+            {extraPackagingTotal > 0 && (
+              <Line label="Emballage en plus" value={formatDT(extraPackagingTotal)} />
+            )}
             {fees.map((f: { label: string; amount: number }, i: number) => (
               <Line key={i} label={f.label} value={formatDT(f.amount)} />
             ))}
@@ -1114,6 +1159,9 @@ const OrderDetailPage = () => {
             value={packDraft}
             onChange={setPackDraft}
             options={packagingOptions}
+            excludeIds={(order.items[packTarget].recipePackaging || []).map((p: any) =>
+              String(p.packagingId)
+            )}
             portions={
               (order.items[packTarget].recipeId?.variants || [])[
                 order.items[packTarget].variantIndex

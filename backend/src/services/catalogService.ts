@@ -3,6 +3,14 @@ import { Recipe, IRecipe, uniqueSlug } from '../models/Recipe';
 import { Settings } from '../models/Settings';
 import { PriceCalculationService, PopulatedVariant } from './priceCalculationService';
 import { saleConfig, tiersFor, unitPrice } from './commercialPricing';
+import {
+  VariantPackaging,
+  appliesToUnit,
+  packagingCount,
+  packagingLineTotal,
+  packagingSalePrice,
+} from './recipePackaging';
+import { IIngredient } from '../models/Ingredient';
 import { escapeRegex } from '../utils/regex';
 import { logger } from '../utils/logger';
 
@@ -35,6 +43,71 @@ export function summaryOf(r: { summary?: string; description?: string }): string
 
 type PriceSettings = Awaited<ReturnType<typeof PriceCalculationService.getSettings>>;
 
+/**
+ * Emballages d'une taille tels que publiés : nom, règle, obligatoire ou option,
+ * prix de vente d'un emballage (coût + marge, précis) — jamais le coût lui-même.
+ * Emballage supprimé du module : non publié.
+ */
+function publicPackaging(
+  v: { packaging?: VariantPackaging[] | null },
+  settings: PriceSettings | null
+) {
+  return (v.packaging || [])
+    .map((l) => {
+      const doc = l.packagingId as unknown as IIngredient | null;
+      if (!doc || typeof doc !== 'object' || !('name' in doc) || doc.isActive === false) {
+        return null;
+      }
+      const unitCost = Math.round((doc.pricePerUnit || 0) * 10000) / 10000;
+      return {
+        id: String(doc._id),
+        name: doc.name,
+        rule: l.rule,
+        quantity: l.quantity,
+        lotSize: l.rule === 'per_lot' ? (l.lotSize ?? 1) : null,
+        appliesTo: l.appliesTo || 'all',
+        required: l.required !== false,
+        unitSalePrice: settings ? packagingSalePrice(unitCost, settings.marginPercent) : null,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+}
+
+type PublicPackaging = ReturnType<typeof publicPackaging>;
+
+/** Emballages obligatoires par unité vendue (inclus dans le prix unitaire affiché). */
+export const perUnitPackaging = (pack: PublicPackaging, unit: 'whole' | 'portion' | 'piece') =>
+  pack
+    .filter((p) => p.required && p.rule === 'per_unit' && appliesToUnit(p.appliesTo, unit))
+    .reduce((s, p) => s + p.quantity * (p.unitSalePrice || 0), 0);
+
+/**
+ * Autres emballages obligatoires (par commande, par lot, par taille) pour la quantité
+ * minimale : affichés à part (« + 1.97 DT d'emballage »), toujours comptés dans le total.
+ */
+export const fixedPackagingAt = (
+  pack: PublicPackaging,
+  unit: 'whole' | 'portion' | 'piece',
+  quantity: number,
+  unitsPerRecipe: number
+) =>
+  Math.round(
+    pack
+      .filter((p) => p.required && p.rule !== 'per_unit' && appliesToUnit(p.appliesTo, unit))
+      .reduce(
+        (s, p) =>
+          s +
+          packagingLineTotal(
+            packagingCount(p, {
+              quantity,
+              recipeQuantity: unit === 'whole' ? quantity : Math.ceil(quantity / unitsPerRecipe),
+            }),
+            p.unitSalePrice || 0
+          ),
+        0
+      ) * 1000
+  ) / 1000;
+
 export function toCatalogItem(recipe: IRecipe, settings: PriceSettings | null) {
   const variants = recipe.variants.map((v) => {
     let price: number | null = null;
@@ -61,9 +134,11 @@ export function toCatalogItem(recipe: IRecipe, settings: PriceSettings | null) {
             unitSalePrice: t.unitPrice,
             percentOff: Math.round((1 - t.factor) * 1000) / 10,
           }));
+    const packaging = publicPackaging(v, settings);
     return {
       sizeName: v.sizeName,
       portions: v.portions,
+      packaging, // emballages obligatoires (inclus) et options (supplément)
       weightGrams: v.weightGrams ?? null,
       dimensions: v.dimensions || '',
       saleMode: v.saleMode || '',
@@ -75,9 +150,11 @@ export function toCatalogItem(recipe: IRecipe, settings: PriceSettings | null) {
       },
     };
   });
-  // prix d'appel : le plus petit prix unitaire affiché (avec son unité)
+  // prix d'appel : le plus petit prix unitaire affiché (emballage par unité compris)
+  const appel = (v: (typeof variants)[number]) =>
+    v.sale.unitSalePrice! + perUnitPackaging(v.packaging, v.sale.unit);
   const priced = variants.filter((v) => v.sale.unitSalePrice !== null);
-  const cheapest = priced.sort((a, b) => a.sale.unitSalePrice! - b.sale.unitSalePrice!)[0];
+  const cheapest = priced.sort((a, b) => appel(a) - appel(b))[0];
   return {
     _id: recipe._id,
     slug: recipe.slug || String(recipe._id),
@@ -89,7 +166,19 @@ export function toCatalogItem(recipe: IRecipe, settings: PriceSettings | null) {
     recommendations: recipe.recommendations || [],
     leadTimeHours: recipe.leadTimeHours ?? null,
     variants,
-    fromPrice: cheapest ? { price: cheapest.sale.unitSalePrice!, unit: cheapest.sale.unit } : null,
+    fromPrice: cheapest
+      ? {
+          price: appel(cheapest),
+          unit: cheapest.sale.unit,
+          // emballage obligatoire hors prix unitaire (par commande / lot / taille), quantité minimale
+          packagingExtra: fixedPackagingAt(
+            cheapest.packaging,
+            cheapest.sale.unit,
+            cheapest.sale.minQuantity,
+            cheapest.sale.unitsPerRecipe
+          ),
+        }
+      : null,
     // carte du catalogue : « Prix dégressif dès N portions » (premier palier, toutes tailles)
     discount: (() => {
       const first = variants
@@ -105,6 +194,8 @@ export function toCatalogItem(recipe: IRecipe, settings: PriceSettings | null) {
 export type CatalogItem = ReturnType<typeof toCatalogItem>;
 
 const POPULATE = ['variants.ingredients.ingredientId', 'variants.appliances.applianceId'];
+// noms des emballages (options) publiés même quand les prix sont masqués
+const POPULATE_PACKAGING = 'variants.packaging.packagingId';
 
 export async function listCatalog(opts: { search?: string; category?: string } = {}) {
   const query: Record<string, unknown> = { isActive: true };
@@ -119,7 +210,7 @@ export async function listCatalog(opts: { search?: string; category?: string } =
     Recipe.find(query)
       .sort({ createdAt: -1 })
       .limit(200)
-      .populate(withPrices ? POPULATE : []),
+      .populate(withPrices ? [...POPULATE, POPULATE_PACKAGING] : [POPULATE_PACKAGING]),
     withPrices ? PriceCalculationService.getSettings() : Promise.resolve(null),
   ]);
   return { items: recipes.map((r) => toCatalogItem(r, settings)), showPrices: withPrices };
@@ -132,7 +223,7 @@ export async function findCatalogItem(idOrSlug: string) {
     ? { $or: [{ _id: idOrSlug }, { slug: idOrSlug.toLowerCase() }] }
     : { slug: idOrSlug.toLowerCase() };
   const recipe = await Recipe.findOne({ ...filter, isActive: true }).populate(
-    withPrices ? POPULATE : []
+    withPrices ? [...POPULATE, POPULATE_PACKAGING] : [POPULATE_PACKAGING]
   );
   if (!recipe) {
     return null;

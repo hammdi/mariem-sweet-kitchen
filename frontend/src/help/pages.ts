@@ -296,7 +296,7 @@ export const PAGE_HELP: PageHelp[] = [
     title: 'Emballages',
     match: (p) => p === '/admin/packaging',
     intro:
-      'Boîtes, sachets, caissettes… avec leurs sources, leur prix et leur stock. Vous les choisissez dans chaque commande : ils ne changent pas le prix des recettes.',
+      'Boîtes, supports, sacs, caissettes… avec leurs sources, leur prix et leur stock. Associez-les aux recettes (« Emballages associés ») : ils entrent dans le prix de revient, puis la marge.',
     actions: [
       {
         id: 'flow-packaging',

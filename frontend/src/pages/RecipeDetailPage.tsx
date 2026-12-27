@@ -7,6 +7,8 @@ import {
   Button,
   ButtonBase,
   Card,
+  Checkbox,
+  FormControlLabel,
   Dialog,
   DialogActions,
   DialogContent,
@@ -38,6 +40,10 @@ import {
   tierRangeText,
   fromPriceText,
   leadTimeText,
+  optionPrice,
+  packagingForQuantity,
+  perUnitPackaging,
+  roundMoney,
   priceWithUnit,
   productPath,
   saleFormats,
@@ -192,7 +198,8 @@ const RecipeDetailPage = () => {
   const [qtyText, setQtyText] = useState('1');
   const [orderOpen, setOrderOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const [done, setDone] = useState<{ orderNumber?: number } | null>(null);
+  const [done, setDone] = useState<{ orderNumber?: number; totalPrice?: number } | null>(null);
+  const [options, setOptions] = useState<string[]>([]); // options d'emballage cochées
   const [form, setForm] = useState({
     clientName: '',
     clientPhone: '',
@@ -228,7 +235,11 @@ const RecipeDetailPage = () => {
   const formats = useMemo(() => (item ? saleFormats(item) : []), [item]);
   const format = formats.find((f) => f.key === formatKey) || formats[0];
   const qp = format ? priceForQuantity(format, quantity) : null; // remise de palier comprise
-  const total = qp ? qp.total : null;
+  // emballages : obligatoires (toujours comptés) + options cochées — recalculés par le serveur
+  const pack = format ? packagingForQuantity(format, quantity, options) : null;
+  const packPerUnit = format ? perUnitPackaging(format) : 0; // compris dans le prix unitaire affiché
+  const optionalPack = format ? format.packaging.filter((p) => !p.required) : [];
+  const total = qp && pack ? roundMoney(qp.total + pack.total) : null;
   const priceText = item ? fromPriceText(item) : null;
 
   useSeo({
@@ -278,6 +289,7 @@ const RecipeDetailPage = () => {
     setFormatKey(key);
     setQuantity(f.minQuantity);
     setQtyText(String(f.minQuantity));
+    setOptions([]);
   };
   const changeQty = (q: number) => {
     if (!format) return;
@@ -300,11 +312,15 @@ const RecipeDetailPage = () => {
             variantIndex: format.variantIndex,
             saleUnit: format.unit,
             saleQuantity: quantity,
+            packagingOptions: options,
           },
         ],
         notes: form.notes,
       });
-      setDone({ orderNumber: res.data.data?.order?.orderNumber });
+      setDone({
+        orderNumber: res.data.data?.order?.orderNumber,
+        totalPrice: res.data.data?.order?.totalPrice, // total recalculé par le serveur
+      });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'La commande n’a pas pu être envoyée');
     }
@@ -360,12 +376,31 @@ const RecipeDetailPage = () => {
                 sx={{ mt: 1.5, fontSize: '1.7rem', fontWeight: 700, color: sf.terracottaDark }}
                 data-testid="unit-price"
               >
-                {priceWithUnit(format.unitPrice, format.unit)}
+                {priceWithUnit(format.unitPrice + packPerUnit, format.unit)}
+                {packPerUnit > 0 && (
+                  <Typography
+                    component="span"
+                    sx={{ ml: 1, fontSize: '0.95rem', fontWeight: 400, color: sf.inkSoft }}
+                  >
+                    emballage compris
+                  </Typography>
+                )}
+              </Typography>
+            )}
+            {format && format.packaging.some((p) => p.required && p.rule !== 'per_unit') && (
+              <Typography variant="body2" sx={{ mt: 0.5, color: sf.inkSoft }}>
+                + emballage (
+                {format.packaging
+                  .filter((p) => p.required && p.rule !== 'per_unit')
+                  .map((p) => p.name)
+                  .join(', ')}
+                ), compté dans le total
               </Typography>
             )}
             {format && format.tiers.length > 0 && (
               <Typography sx={{ mt: 0.5, color: color.successDark, fontWeight: 700 }}>
-                Prix dégressif : {priceWithUnit(format.tiers[0].unitSalePrice, format.unit)} dès{' '}
+                Prix dégressif :{' '}
+                {priceWithUnit(format.tiers[0].unitSalePrice + packPerUnit, format.unit)} dès{' '}
                 {countText(format.unit, format.tiers[0].minQuantity)}
               </Typography>
             )}
@@ -440,7 +475,7 @@ const RecipeDetailPage = () => {
                     </Box>
                     <Typography sx={{ fontWeight: 800, whiteSpace: 'nowrap', color: pub.accent }}>
                       {f.unitPrice !== null
-                        ? priceWithUnit(f.unitPrice, f.unit)
+                        ? priceWithUnit(f.unitPrice + perUnitPackaging(f), f.unit)
                         : 'Prix sur demande'}
                     </Typography>
                   </ButtonBase>
@@ -500,11 +535,48 @@ const RecipeDetailPage = () => {
                   <TierTable
                     unit={format.unit}
                     minQuantity={format.minQuantity}
-                    normalUnitPrice={format.unitPrice}
-                    tiers={format.tiers}
+                    normalUnitPrice={format.unitPrice + packPerUnit}
+                    tiers={format.tiers.map((t) => ({
+                      ...t,
+                      unitSalePrice: t.unitSalePrice + packPerUnit,
+                    }))}
                     quantity={quantity}
                     step={format.step}
                   />
+                )}
+                {optionalPack.length > 0 && (
+                  <Box sx={{ mt: 2 }} data-testid="packaging-options">
+                    <Typography sx={{ fontWeight: 700 }}>Options d’emballage</Typography>
+                    {optionalPack.map((p) => {
+                      const extra = optionPrice(format, p, quantity);
+                      return (
+                        <FormControlLabel
+                          key={p.id}
+                          sx={{ display: 'flex', mr: 0 }}
+                          control={
+                            <Checkbox
+                              checked={options.includes(p.id)}
+                              onChange={(e) =>
+                                setOptions((o) =>
+                                  e.target.checked ? [...o, p.id] : o.filter((x) => x !== p.id)
+                                )
+                              }
+                            />
+                          }
+                          label={
+                            <span>
+                              {p.name}
+                              {extra !== null && (
+                                <Box component="span" sx={{ color: sf.inkSoft, ml: 0.75 }}>
+                                  + {formatPrice(extra)}
+                                </Box>
+                              )}
+                            </span>
+                          }
+                        />
+                      );
+                    })}
+                  </Box>
                 )}
                 {total !== null && qp && (
                   <Box
@@ -558,6 +630,31 @@ const RecipeDetailPage = () => {
                         {formatPrice(total)}
                       </Typography>
                     </Box>
+                    {pack && pack.lines.length > 0 && (
+                      <Box
+                        component="ul"
+                        data-testid="order-packaging"
+                        sx={{ width: '100%', listStyle: 'none', p: 0, m: 0, color: sf.inkSoft }}
+                      >
+                        <Typography component="li" variant="body2" sx={{ fontWeight: 700 }}>
+                          Produits : {formatPrice(qp.total)}
+                        </Typography>
+                        {pack.lines.map((l) => (
+                          <Typography
+                            component="li"
+                            variant="body2"
+                            key={l.id}
+                            sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
+                          >
+                            <span>
+                              {l.name} × {l.count}
+                              {l.required ? '' : ' (option)'}
+                            </span>
+                            <span>{formatPrice(l.total)}</span>
+                          </Typography>
+                        ))}
+                      </Box>
+                    )}
                     {qp.tier && qp.savings > 0 && (
                       <Typography
                         data-testid="order-savings"
@@ -745,6 +842,11 @@ const RecipeDetailPage = () => {
               Votre demande{done.orderNumber ? ` n° ${done.orderNumber}` : ''} est envoyée. Nous
               vous rappelons au {form.clientPhone} pour la confirmer.
             </Typography>
+            {typeof done.totalPrice === 'number' && (
+              <Typography sx={{ mt: 1, fontWeight: 700 }} data-testid="confirmed-total">
+                Total de la demande : {formatPrice(done.totalPrice)}
+              </Typography>
+            )}
             <Button variant="contained" sx={{ mt: 3 }} onClick={() => setOrderOpen(false)}>
               Fermer
             </Button>
@@ -765,6 +867,16 @@ const RecipeDetailPage = () => {
                   {total !== null && (
                     <Typography sx={{ color: pub.accent, fontWeight: 800 }}>
                       Total : {formatPrice(total)}
+                      {pack && pack.total > 0 && (
+                        <Typography component="span" variant="body2" sx={{ ml: 0.75 }}>
+                          (emballage {formatPrice(pack.total)} compris)
+                        </Typography>
+                      )}
+                    </Typography>
+                  )}
+                  {pack && pack.lines.length > 0 && (
+                    <Typography variant="body2" sx={{ color: color.inkSoft }}>
+                      Emballage : {pack.lines.map((l) => `${l.name} × ${l.count}`).join(', ')}
                     </Typography>
                   )}
                   {qp?.tier && qp.savings > 0 && (

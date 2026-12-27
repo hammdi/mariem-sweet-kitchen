@@ -4,7 +4,14 @@ import { Link as RouterLink } from 'react-router-dom';
 import { BRAND } from '../../brand/brand';
 import { categoryLabel, isPhoto } from '../../storefront/content';
 import { overlineSx, sf } from '../../storefront/theme';
-import { CatalogItem, discountText, fromPriceText, productPath, variantFacts } from './catalog';
+import {
+  CatalogItem,
+  discountText,
+  fromPackagingText,
+  fromPriceText,
+  productPath,
+  variantFacts,
+} from './catalog';
 
 /** Photo d'une création (ou le symbole de la marque si aucune photo). */
 export function CatalogPhoto({
@@ -74,6 +81,7 @@ export default function CatalogCard({
 }) {
   const price = fromPriceText(item);
   const discount = discountText(item);
+  const packagingNote = fromPackagingText(item); // emballage obligatoire hors prix unitaire
   const facts = item.variants[0] ? variantFacts(item.variants[0]) : [];
   return (
     <Card
@@ -236,6 +244,11 @@ export default function CatalogCard({
               <Typography sx={{ fontWeight: 700, color: sf.terracottaDark, fontSize: '1.05rem' }}>
                 {price ?? 'Prix sur demande'}
               </Typography>
+              {price && packagingNote && (
+                <Typography variant="body2" sx={{ color: sf.inkSoft }} data-testid="card-packaging">
+                  {packagingNote}
+                </Typography>
+              )}
               {discount && (
                 <Typography
                   variant="body2"

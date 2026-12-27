@@ -36,6 +36,12 @@ import VariantSaleEditor, {
   saleDraftFrom,
   saleToBody,
 } from '../../components/admin/VariantSaleEditor';
+import VariantPackagingEditor, {
+  packagingDraftError,
+  packagingDraftFrom,
+  packagingToBody,
+} from '../../components/admin/VariantPackagingEditor';
+import { usePackagingOptions } from '../../components/admin/PackagingPicker';
 import { belowCost } from '../../utils/salePricing';
 import { color } from '../../theme/tokens';
 
@@ -49,6 +55,7 @@ const emptyVariant = () => ({
   dimensions: '',
   saleMode: '',
   sale: saleDraftFrom(undefined, 1),
+  packaging: packagingDraftFrom(undefined), // emballages associés (module Emballages)
 });
 
 const RECOMMENDATION_IDEAS = [
@@ -102,17 +109,25 @@ const RecipeFormPage = () => {
   const [allIngredients, setAllIngredients] = useState<any[]>([]);
   const [allAppliances, setAllAppliances] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
+  const packagingOptions = usePackagingOptions(); // module Emballages
+  const [marginPercent, setMarginPercent] = useState<number | null>(null);
 
   // Charger ingredients et machines
   useEffect(() => {
     const load = async () => {
       try {
-        const [ingRes, appRes] = await Promise.all([
+        const [ingRes, appRes, setRes] = await Promise.all([
           api.get('/ingredients?kind=ingredient&limit=500'), // pas d'emballage dans une recette
           api.get('/appliances'),
+          api.get('/settings'),
         ]);
         setAllIngredients(ingRes.data.data?.ingredients || ingRes.data.data || []);
         setAllAppliances(appRes.data.data?.appliances || appRes.data.data || []);
+        // marge de l'atelier (Paramètres) : aussi appliquée aux emballages associés
+        const m = (setRes.data.data?.settings || []).find(
+          (x: { key: string }) => x.key === 'marginPercent'
+        );
+        setMarginPercent(typeof m?.value === 'number' ? m.value : null);
       } catch {
         /* ignore */
       }
@@ -180,6 +195,7 @@ const RecipeFormPage = () => {
             dimensions: v.dimensions || '',
             saleMode: v.saleMode || '',
             sale: saleDraftFrom(v.sale, v.portions),
+            packaging: packagingDraftFrom(v.packaging),
             ingredients: v.ingredients.map((i: any) => ({
               ingredientId:
                 typeof i.ingredientId === 'object' ? i.ingredientId._id : i.ingredientId,
@@ -215,6 +231,7 @@ const RecipeFormPage = () => {
         portions: last.portions,
         saleMode: last.saleMode,
         sale: { ...last.sale }, // même façon de vendre que la taille précédente
+        packaging: last.packaging.map((p) => ({ ...p })),
         ingredients: last.ingredients.map((i) => ({ ...i })),
         appliances: last.appliances.map((a) => ({ ...a })),
       },
@@ -303,6 +320,14 @@ const RecipeFormPage = () => {
         }
       }
     }
+    // Emballages associés : règles complètes, pas de double comptage
+    for (const v of variants) {
+      const err = packagingDraftError(v.packaging, v.sizeName);
+      if (err) {
+        toast.error(err);
+        return;
+      }
+    }
     // Prix dégressifs : paliers cohérents, jamais de vente à perte
     for (const [i, v] of variants.entries()) {
       const err = saleDraftError(v.sale, v.sizeName);
@@ -334,6 +359,7 @@ const RecipeFormPage = () => {
           dimensions: v.dimensions.trim(),
           saleMode: v.saleMode.trim(),
           sale: saleToBody(v.sale, v.portions),
+          packaging: packagingToBody(v.packaging),
         })),
       };
       if (isEdit) {
@@ -699,6 +725,18 @@ const RecipeFormPage = () => {
                     sx={{ width: 200 }}
                   />
                 </Box>
+              </Box>
+
+              {/* Emballages associés : prix de revient + options proposées au client */}
+              <Box sx={{ mb: 3 }}>
+                <VariantPackagingEditor
+                  value={variant.packaging}
+                  onChange={(packaging) => updateVariant(vIdx, 'packaging', packaging)}
+                  options={packagingOptions}
+                  sale={variant.sale}
+                  portions={variant.portions}
+                  marginPercent={marginPercent}
+                />
               </Box>
 
               <Typography variant="overline" sx={{ color: color.inkSoft, display: 'block' }}>
